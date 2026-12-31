@@ -1,0 +1,11 @@
+{
+	"name": "@quantcompute/omp-appbridge",
+	"version": "0.0.1",
+	"type": "module",
+	"description": "MCP Apps for omp: app-bridge host extension (installs with omp plugin install)",
+	"omp": {
+		"extensions": [
+			"./omp-extension/index.js"
+		]
+	}
+}

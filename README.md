@@ -4,7 +4,8 @@ MCP Apps for **omp** (an extension hosting the app-bridge) and **Tern** (a plugi
 
 Version: 0.0.1
 
-- `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; `package.json` points omp at `./index.js`.
+- `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
+- `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
 - `tern-plugin/` — Tern plugin: `plugin.toml`, window half `window.luau`, optional remote host half `host.luau`.
 - `examples/demo-mcp-server/server.js` — bundled demo MCP server (Streamable HTTP, one tool `show_chart` with a `ui://` chart app).
 - `.mcp.json` — registers the demo server as `appbridge-demo` when run from this repo.
@@ -19,11 +20,17 @@ Source, tests and build scripts live in the private development repo (`quantcomp
 bun examples/demo-mcp-server/server.js
 ```
 
-In an omp session with the extension loaded from this repo (run from the repo root so `.mcp.json` is picked up):
+Install / load the omp extension (pick one):
 
 ```sh
+# install from GitHub (root package.json declares omp.extensions → omp-extension/index.js)
+omp plugin install github:quantcompute/tern-mcp-apps-public
+
+# or run it without installing, from a clone (run from the repo root so .mcp.json is picked up)
 omp -e ./omp-extension
 ```
+
+Then in an omp session:
 
 ```
 /appbridge stop        # after .mcp.json appears/changes in a running session
