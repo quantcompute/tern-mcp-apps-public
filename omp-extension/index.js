@@ -1514,6 +1514,7 @@ var require_src = __commonJS(function(exports) {
 });
 
 // omp-extension/src/host.ts
+import { existsSync } from "fs";
 import { readFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -25960,6 +25961,17 @@ class SessionStore {
 var DEFAULT_PORT = 17337;
 var BRIDGE_NAME = "omp-appbridge";
 var BRIDGE_VERSION = "0.0.2";
+function resolvePublicDir() {
+  const candidates = [
+    fileURLToPath(new URL("./public/", import.meta.url)),
+    fileURLToPath(new URL("../public/", import.meta.url))
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(path.join(candidate, "shim.html")))
+      return candidate;
+  }
+  return candidates[0];
+}
 
 class RpcError extends Error {
   code;
@@ -26011,7 +26023,7 @@ class AppBridgeHost {
   constructor(options) {
     this.options = options;
     this.mcp = options.mcp;
-    this.publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
+    this.publicDir = options.publicDir ?? resolvePublicDir();
     this.store = new SessionStore((id, token) => `${this.baseUrl}/a/${id}/?token=${token}`);
   }
   get port() {
