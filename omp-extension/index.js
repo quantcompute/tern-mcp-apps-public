@@ -26527,6 +26527,83 @@ class AppBridgeHost {
 import { readFile as readFile2 } from "fs/promises";
 import { homedir } from "os";
 import path2 from "path";
+var COMMAND_TIMEOUT_MS = 1e4;
+function expandEnv(value, env) {
+  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (match, name, fallback) => {
+    const resolved = env[name];
+    if (fallback !== undefined) {
+      return resolved !== undefined && resolved.length > 0 ? resolved : fallback;
+    }
+    return resolved !== undefined ? resolved : match;
+  });
+}
+async function defaultRunCommand(command, cwd) {
+  const proc = Bun.spawn(["sh", "-c", command], {
+    cwd,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe"
+  });
+  const timer = setTimeout(() => {
+    try {
+      proc.kill();
+    } catch {}
+  }, COMMAND_TIMEOUT_MS);
+  try {
+    const stdout = await new Response(proc.stdout).text();
+    const exitCode = await proc.exited;
+    return exitCode === 0 ? stdout : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveHeaderValue(raw, options) {
+  const env = options.env ?? process.env;
+  const value = expandEnv(raw, env);
+  if (value.startsWith("!")) {
+    const command = value.slice(1);
+    const cache = options.cache;
+    if (!options.forceRefresh && cache?.has(command))
+      return cache.get(command);
+    const run = options.runCommand ?? defaultRunCommand;
+    const promise = Promise.resolve().then(() => run(command, options.cwd)).then((output) => {
+      const trimmed = (output ?? "").trim();
+      if (trimmed.length === 0) {
+        cache?.delete(command);
+        return;
+      }
+      return trimmed;
+    }).catch(() => {
+      cache?.delete(command);
+      return;
+    });
+    cache?.set(command, promise);
+    const resolved = await promise;
+    if (resolved === undefined)
+      cache?.delete(command);
+    return resolved;
+  }
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+    const fromEnv = env[value];
+    if (fromEnv !== undefined && fromEnv.length > 0)
+      return fromEnv;
+  }
+  return value;
+}
+async function resolveHeaders(headers, options) {
+  if (!headers)
+    return {};
+  const entries = await Promise.all(Object.entries(headers).map(async ([name, raw]) => {
+    const value = await resolveHeaderValue(raw, options);
+    return value === undefined ? null : [name, value];
+  }));
+  const resolved = {};
+  for (const entry of entries) {
+    if (entry)
+      resolved[entry[0]] = entry[1];
+  }
+  return resolved;
+}
 function extractServerMap(raw) {
   if (!isRecord(raw))
     return null;
@@ -26639,9 +26716,12 @@ class McpClientPoolImpl {
   pending = new Map;
   toolsCache = new Map;
   toolsFailure = new Map;
-  constructor(servers) {
+  headerCaches = new Map;
+  cwd;
+  constructor(servers, cwd = process.cwd()) {
     for (const server of servers)
       this.configs.set(server.name, server);
+    this.cwd = cwd;
   }
   listServers() {
     return [...this.configs.keys()];
@@ -26657,8 +26737,14 @@ class McpClientPoolImpl {
     if (!config)
       throw new Error(`Unknown MCP server: ${server}`);
     const promise = (async () => {
+      let headerCache = this.headerCaches.get(server);
+      if (!headerCache) {
+        headerCache = new Map;
+        this.headerCaches.set(server, headerCache);
+      }
+      const cache = headerCache;
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
-        requestInit: { headers: config.headers ?? {} }
+        fetch: (input, init) => this.fetchWithResolvedHeaders(config, cache, input, init)
       });
       const client = new Client({ name: "omp-appbridge", version: "0.0.1" });
       await client.connect(transport);
@@ -26670,6 +26756,29 @@ class McpClientPoolImpl {
       return await promise;
     } finally {
       this.pending.delete(server);
+    }
+  }
+  async fetchWithResolvedHeaders(config, cache, input, init) {
+    const refreshable = Object.values(config.headers ?? {}).some((value) => value.trim().startsWith("!"));
+    let forceRefresh = false;
+    for (let attempt = 0;; attempt++) {
+      const resolved = await resolveHeaders(config.headers, {
+        cwd: this.cwd,
+        cache,
+        forceRefresh
+      });
+      const headers = new Headers(init?.headers);
+      for (const [name, value] of Object.entries(resolved))
+        headers.set(name, value);
+      const response = await fetch(input, { ...init, headers });
+      if (refreshable && attempt === 0 && (response.status === 401 || response.status === 403)) {
+        try {
+          await response.body?.cancel();
+        } catch {}
+        forceRefresh = true;
+        continue;
+      }
+      return response;
     }
   }
   async listTools(server) {
@@ -26713,6 +26822,7 @@ class McpClientPoolImpl {
     this.pending.clear();
     this.toolsCache.clear();
     this.toolsFailure.clear();
+    this.headerCaches.clear();
     await Promise.allSettled(clients.map((client) => client.close()));
   }
 }
@@ -26850,7 +26960,7 @@ function appbridge(pi) {
       for (const skipped of loaded.skipped) {
         pi.logger.debug(`[appbridge] skipped MCP server ${skipped.name}: ${skipped.reason}`);
       }
-      const mcp = new McpClientPoolImpl(loaded.servers);
+      const mcp = new McpClientPoolImpl(loaded.servers, cwd);
       const created = new AppBridgeHost({
         mcp,
         servers: loaded.servers,
