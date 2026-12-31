@@ -25960,7 +25960,7 @@ class SessionStore {
 // omp-extension/src/host.ts
 var DEFAULT_PORT = 17337;
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.2";
+var BRIDGE_VERSION = "0.0.3";
 function resolvePublicDir() {
   const candidates = [
     fileURLToPath(new URL("./public/", import.meta.url)),
@@ -26758,7 +26758,7 @@ class McpClientPoolImpl {
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
         fetch: (input, init) => this.fetchWithResolvedHeaders(config, cache, input, init)
       });
-      const client = new Client({ name: "omp-appbridge", version: "0.0.2" });
+      const client = new Client({ name: "omp-appbridge", version: "0.0.3" });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;

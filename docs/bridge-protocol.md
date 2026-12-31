@@ -23,7 +23,7 @@ Tern browser block (web view)
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.2", sessions: number }` |
+| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.3", sessions: number }` |
 | GET | `/apps` | `{ sessions: AppSessionSummary[] }` |
 | GET | `/a/:id/?token=…` | `200 text/html` — `public/shim.html` |
 | GET | `/a/:id/app.json?token=…` | `200 application/json` — `AppManifest` |
@@ -147,7 +147,7 @@ Closing a session (`/appbridge close`, `close-all`, `POST /a/:id/close`, or `MCP
 ```ts
 const bridge = new AppBridge(
   null, // no embedded MCP client: every MCP call is forwarded over the WS to the extension
-  { name: "omp-appbridge", version: "0.0.2" },
+  { name: "omp-appbridge", version: "0.0.3" },
   { openLinks: {}, serverTools: {}, serverResources: {}, updateModelContext: { text: {} }, logging: {} },
   { hostContext: manifest.hostContext },
 );

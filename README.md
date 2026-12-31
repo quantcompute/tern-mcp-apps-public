@@ -2,7 +2,7 @@
 
 MCP Apps for **omp** (an extension hosting the app-bridge) and **Tern** (a plugin opening the app inline next to omp). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.2
+Version: 0.0.3
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
