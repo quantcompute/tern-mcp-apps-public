@@ -1,0 +1,8 @@
+schema = 1
+id = "tern-mcp-apps"
+name = "MCP Apps"
+version = "0.0.1"
+description = "Opens ready MCP Apps from the local omp app-bridge host in Tern browser blocks."
+icon = "sparkle"
+service = "host.luau"
+window = "window.luau"

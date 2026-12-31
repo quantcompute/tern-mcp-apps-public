@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP App</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --shim-bg: #111318;
+    --shim-fg: #e6e8ee;
+    --shim-error-bg: #5b1515;
+    --shim-error-fg: #ffe4e4;
+    --shim-error-border: #a33a3a;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --shim-bg: #f4f5f7;
+      --shim-fg: #1b1e26;
+      --shim-error-bg: #fde8e8;
+      --shim-error-fg: #7a1414;
+      --shim-error-border: #e0a0a0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background: var(--shim-bg);
+    color: var(--shim-fg);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  [hidden] { display: none !important; }
+  #root {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    max-height: 100vh;
+    background: var(--shim-bg);
+    overflow: hidden;
+  }
+  #root iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+  }
+  #banner {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    padding: 10px 14px;
+    background: var(--shim-error-bg);
+    color: var(--shim-error-fg);
+    border-bottom: 1px solid var(--shim-error-border);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="banner" hidden></div>
+<script src="/assets/shim.js"></script>
+</body>
+</html>

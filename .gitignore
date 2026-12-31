@@ -1,0 +1,6 @@
+.tmp/
+node_modules/
+*.log
+target/
+shots/
+.DS_Store
