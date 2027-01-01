@@ -32,6 +32,17 @@ var __toESM = (mod, isNodeMode, target) => {
   return to;
 };
 var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+var __esm = (fn, res, err) => () => {
+  if (fn)
+    try {
+      res = fn(fn = 0);
+    } catch (e) {
+      err = [e];
+    }
+  if (err)
+    throw err[0];
+  return res;
+};
 
 // node_modules/.bun/@opentelemetry+api@1.9.1/node_modules/@opentelemetry/api/build/src/version.js
 var require_version = __commonJS(function(exports) {
@@ -1511,6 +1522,260 @@ var require_src = __commonJS(function(exports) {
     propagation: propagation_api_1.propagation,
     trace: trace_api_1.trace
   };
+});
+
+// omp-extension/src/manager.tsx
+import * as piTui from "@oh-my-pi/pi-tui";
+import { jsxDEV as jsxDEV2 } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
+async function openAppManager(ctx, model) {
+  if (!ctx.hasUI || typeof ctx.ui.custom !== "function") {
+    ctx.ui.notify("appbridge: manager needs the interactive TUI", "warning");
+    return;
+  }
+  model.setActive(true);
+  try {
+    await ctx.ui.custom((_ui, _theme, keybindings, done) => {
+      const tick = piTui.signal(0);
+      const unsubscribe = model.subscribe(() => tick.update((value) => value + 1));
+      let unsubscribed = false;
+      const unsubscribeOnce = () => {
+        if (unsubscribed)
+          return;
+        unsubscribed = true;
+        unsubscribe();
+      };
+      if (typeof cleanupHook === "function")
+        cleanupHook(unsubscribeOnce);
+      const finish = (result) => {
+        unsubscribeOnce();
+        done(result);
+      };
+      const onKey = (key) => {
+        const id = key?.id;
+        if (id === "escape" || keybindings.matches(key, "app.interrupt")) {
+          finish(undefined);
+          return true;
+        }
+        if (id === "up" || id === "k") {
+          model.move(-1);
+          return true;
+        }
+        if (id === "down" || id === "j") {
+          model.move(1);
+          return true;
+        }
+        if (id === "enter") {
+          model.openSelectedInTern().catch(() => {
+            return;
+          });
+          return true;
+        }
+        if (id === "b") {
+          model.openInBrowser().catch(() => {
+            return;
+          });
+          return true;
+        }
+        if (id === "r") {
+          model.recapture();
+          return true;
+        }
+        if (id === "x") {
+          model.closeSelected().catch(() => {
+            return;
+          });
+          return true;
+        }
+        return false;
+      };
+      const onAction = (action) => {
+        if (action.startsWith("select:")) {
+          model.selectId(action.slice("select:".length));
+          return;
+        }
+        if (action === "open-tern") {
+          model.openSelectedInTern().catch(() => {
+            return;
+          });
+        } else if (action === "open-browser") {
+          model.openInBrowser().catch(() => {
+            return;
+          });
+        } else if (action === "recapture") {
+          model.recapture();
+        } else if (action === "close-app") {
+          model.closeSelected().catch(() => {
+            return;
+          });
+        }
+      };
+      const render = () => {
+        tick();
+        const sessions = model.sessions();
+        const selected = model.selected();
+        const port = model.hostPort();
+        const snapshot = model.snapshotState();
+        const head = [
+          { t: "MCP Apps", s: "accent strong" },
+          {
+            t: ` \xB7 ${sessions.length} ready${port !== undefined ? ` \xB7 host 127.0.0.1:${port}` : " \xB7 host not running"}`,
+            s: "muted"
+          }
+        ];
+        const list = sessions.length === 0 ? /* @__PURE__ */ jsxDEV2("text", {
+          spans: [
+            {
+              t: "No ready MCP Apps \u2014 run an MCP UI tool or /appbridge open <server> <tool>",
+              s: "muted"
+            }
+          ]
+        }, "empty", false, undefined, this) : /* @__PURE__ */ jsxDEV2("col", {
+          children: sessions.map((session) => {
+            const isSelected = session.id === selected?.id;
+            return /* @__PURE__ */ jsxDEV2("col", {
+              actions: { click: `select:${session.id}` },
+              children: [
+                /* @__PURE__ */ jsxDEV2("text", {
+                  spans: isSelected ? [{ t: "\u25B8 ", s: "accent" }, { t: session.title, s: "strong" }] : [{ t: session.title }]
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsxDEV2("text", {
+                  spans: [{ t: `${session.server} \xB7 ${session.tool}`, s: "muted" }]
+                }, undefined, false, undefined, this)
+              ]
+            }, session.id, true, undefined, this);
+          })
+        }, "list", false, undefined, this);
+        let preview;
+        if (!selected) {
+          preview = /* @__PURE__ */ jsxDEV2("text", {
+            spans: [{ t: "select a session", s: "muted" }]
+          }, "idle", false, undefined, this);
+        } else if (snapshot.status === "loading") {
+          preview = /* @__PURE__ */ jsxDEV2("row", {
+            gap: "sm",
+            align: "center",
+            children: [
+              /* @__PURE__ */ jsxDEV2("spinner", {
+                style: "dots"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsxDEV2("text", {
+                text: " capturing snapshot\u2026"
+              }, undefined, false, undefined, this)
+            ]
+          }, "loading", true, undefined, this);
+        } else if (snapshot.status === "error") {
+          preview = /* @__PURE__ */ jsxDEV2("text", {
+            spans: [{ t: `snapshot unavailable: ${snapshot.error ?? "unknown error"}`, s: "error" }]
+          }, "error", false, undefined, this);
+        } else if (snapshot.status === "ready" && snapshot.blobId) {
+          preview = /* @__PURE__ */ jsxDEV2("image", {
+            blob: snapshot.blobId,
+            w: snapshot.width ?? 0,
+            h: snapshot.height ?? 0,
+            alt: `${selected.title} preview`,
+            max: { w: "46ch", h: "16lines" }
+          }, "preview", false, undefined, this);
+        } else if (snapshot.status === "ready") {
+          preview = /* @__PURE__ */ jsxDEV2("text", {
+            spans: [
+              {
+                t: `snapshot captured ${snapshot.width ?? 0}\xD7${snapshot.height ?? 0} \xB7 inline image rendering unavailable in this host`,
+                s: "muted"
+              }
+            ]
+          }, "inline-unavailable", false, undefined, this);
+        } else {
+          preview = /* @__PURE__ */ jsxDEV2("text", {
+            spans: [{ t: "select a session", s: "muted" }]
+          }, "idle", false, undefined, this);
+        }
+        const metadata = selected && snapshot.status === "ready" ? /* @__PURE__ */ jsxDEV2("text", {
+          spans: [
+            {
+              t: `${selected.server} \xB7 ${selected.tool} \xB7 ${snapshot.width ?? 0}\xD7${snapshot.height ?? 0} \xB7 ${Math.round((snapshot.bytes ?? 0) / 1024)} KB`,
+              s: "muted"
+            }
+          ]
+        }, "metadata", false, undefined, this) : null;
+        return /* @__PURE__ */ jsxDEV2("card", {
+          head,
+          children: /* @__PURE__ */ jsxDEV2("col", {
+            gap: "sm",
+            children: [
+              /* @__PURE__ */ jsxDEV2("row", {
+                gap: "sm",
+                align: "start",
+                children: [
+                  /* @__PURE__ */ jsxDEV2("col", {
+                    children: list
+                  }, "list-pane", false, undefined, this),
+                  /* @__PURE__ */ jsxDEV2("col", {
+                    children: [
+                      selected ? /* @__PURE__ */ jsxDEV2("text", {
+                        spans: [{ t: selected.title, s: "strong" }]
+                      }, "title", false, undefined, this) : null,
+                      preview,
+                      metadata
+                    ]
+                  }, "preview-pane", true, undefined, this)
+                ]
+              }, "body", true, undefined, this),
+              /* @__PURE__ */ jsxDEV2("row", {
+                gap: "sm",
+                align: "center",
+                children: [
+                  /* @__PURE__ */ jsxDEV2("button", {
+                    size: "sm",
+                    role: "omp.btn",
+                    text: "Open in Tern",
+                    actions: { click: "open-tern" },
+                    disabled: !model.canOpenInTern()
+                  }, "open-tern", false, undefined, this),
+                  /* @__PURE__ */ jsxDEV2("button", {
+                    size: "sm",
+                    role: "omp.btn",
+                    text: "Open in browser",
+                    actions: { click: "open-browser" }
+                  }, "open-browser", false, undefined, this),
+                  /* @__PURE__ */ jsxDEV2("button", {
+                    size: "sm",
+                    role: "omp.btn",
+                    text: "Recapture",
+                    actions: { click: "recapture" }
+                  }, "recapture", false, undefined, this),
+                  /* @__PURE__ */ jsxDEV2("button", {
+                    size: "sm",
+                    role: "omp.btn",
+                    text: "Close app",
+                    actions: { click: "close-app" }
+                  }, "close-app", false, undefined, this)
+                ]
+              }, "buttons", true, undefined, this),
+              /* @__PURE__ */ jsxDEV2("text", {
+                spans: [
+                  {
+                    t: "\u2191\u2193 select \xB7 enter open \xB7 b browser \xB7 r recapture \xB7 x close app \xB7 esc close",
+                    s: "muted"
+                  }
+                ]
+              }, "footer", false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
+        }, undefined, false, undefined, this);
+      };
+      return /* @__PURE__ */ jsxDEV2("col", {
+        onKey,
+        onAction,
+        children: () => render()
+      }, undefined, false, undefined, this);
+    }, { overlay: true, mouse: "click" });
+  } finally {
+    model.setActive(false);
+  }
+}
+var cleanupHook;
+var init_manager = __esm(() => {
+  cleanupHook = typeof piTui.onCleanup === "function" ? piTui.onCleanup : undefined;
 });
 
 // omp-extension/src/links.ts
@@ -26071,7 +26336,7 @@ var DEFAULT_FALLBACK_PORTS = [
   0
 ];
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.9";
+var BRIDGE_VERSION = "0.0.10";
 function ternPaneFromEnv() {
   const raw = (process.env.TERN_PANE ?? "").trim();
   return /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -26250,7 +26515,9 @@ class AppBridgeHost {
       const token = url.searchParams.get("token");
       if (!token || !this.store.get(id, token))
         return unauthorizedResponse();
-      const upgraded = server.upgrade(request, { data: { sessionId: id } });
+      const snapshot = url.searchParams.get("snapshot") === "1";
+      const data = snapshot ? { sessionId: id, snapshot: true } : { sessionId: id };
+      const upgraded = server.upgrade(request, { data });
       if (!upgraded)
         return jsonResponse({ error: "websocket upgrade failed" }, 400);
       return;
@@ -26326,11 +26593,20 @@ class AppBridgeHost {
         });
       }
       if (tail === "state") {
+        let wsConnections = 0;
+        let snapshotConnections = 0;
+        for (const ws of this.sockets.get(session.id) ?? []) {
+          if (ws.data.snapshot === true)
+            snapshotConnections += 1;
+          else
+            wsConnections += 1;
+        }
         return jsonResponse({
           id: session.id,
           status: session.status,
           ready: session.ready === true,
-          wsConnections: this.sockets.get(session.id)?.size ?? 0,
+          wsConnections,
+          snapshotConnections,
           lastSize: session.lastSize ?? null,
           hostContext: session.hostContext,
           methodCounts: session.methodCounts ?? {}
@@ -26577,7 +26853,11 @@ class AppBridgeHost {
       set = new Set;
       this.sockets.set(id, set);
     }
-    const previous = [...set];
+    if (ws.data.snapshot === true) {
+      set.add(ws);
+      return;
+    }
+    const previous = [...set].filter((socket) => socket.data.snapshot !== true);
     set.add(ws);
     for (const old of previous) {
       set.delete(old);
@@ -26775,6 +27055,8 @@ class AppBridgeHost {
       return;
     const payload = JSON.stringify(frame);
     for (const ws of set) {
+      if (ws.data.snapshot === true)
+        continue;
       try {
         ws.send(payload);
       } catch (error) {
@@ -27040,7 +27322,7 @@ class McpClientPoolImpl {
           [MCP_UI_EXTENSION_ID]: { mimeTypes: [CF] }
         }
       };
-      const client = new Client({ name: "omp-appbridge", version: "0.0.9" }, { capabilities });
+      const client = new Client({ name: "omp-appbridge", version: "0.0.10" }, { capabilities });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;
@@ -27121,6 +27403,866 @@ class McpClientPoolImpl {
   }
 }
 
+// omp-extension/src/manager-model.ts
+class AppManagerModel {
+  options;
+  snapshotController;
+  unsubscribeSnapshot;
+  listeners = new Set;
+  ready = [];
+  selectedKey;
+  active = false;
+  constructor(options) {
+    this.options = options;
+    this.snapshotController = options.snapshot;
+    this.unsubscribeSnapshot = this.snapshotController.subscribe(() => this.notify());
+  }
+  setSessions(summaries) {
+    const next = summaries.filter((summary) => summary.status === "ready");
+    this.ready = next;
+    const previous = this.selectedKey;
+    let nextSelected = previous !== undefined && next.some((summary) => summary.id === previous) ? previous : undefined;
+    if (nextSelected === undefined && next.length > 0) {
+      nextSelected = next[next.length - 1].id;
+    }
+    this.selectedKey = nextSelected;
+    if (next.length === 0) {
+      this.snapshotController.clear();
+    } else if (this.active && nextSelected !== previous) {
+      const session = next.find((summary) => summary.id === nextSelected);
+      if (session)
+        this.snapshotController.select(session);
+    }
+    this.notify();
+  }
+  setActive(active) {
+    if (this.active === active) {
+      if (!active)
+        this.snapshotController.clear();
+      return;
+    }
+    this.active = active;
+    if (active) {
+      let session = this.selectedSession();
+      if (!session && this.ready.length > 0) {
+        this.selectedKey = this.ready[this.ready.length - 1].id;
+        session = this.selectedSession();
+      }
+      this.notify();
+      if (session)
+        this.snapshotController.select(session);
+      else
+        this.snapshotController.clear();
+    } else {
+      this.snapshotController.clear();
+      this.notify();
+    }
+  }
+  sessions() {
+    return this.ready;
+  }
+  selectedId() {
+    return this.selectedKey;
+  }
+  selected() {
+    return this.selectedSession();
+  }
+  selectId(id) {
+    const session = this.ready.find((summary) => summary.id === id);
+    if (!session)
+      return;
+    if (this.selectedKey === id)
+      return;
+    this.selectedKey = id;
+    if (this.active)
+      this.snapshotController.select(session);
+    this.notify();
+  }
+  move(delta) {
+    if (this.ready.length === 0)
+      return;
+    const current = this.ready.findIndex((summary) => summary.id === this.selectedKey);
+    const base = current < 0 ? this.ready.length - 1 : current;
+    const next = ((base + delta) % this.ready.length + this.ready.length) % this.ready.length;
+    this.selectId(this.ready[next].id);
+  }
+  recapture() {
+    const session = this.selectedSession();
+    if (!session || !this.active)
+      return;
+    this.snapshotController.recapture(session);
+  }
+  openSelectedInTern() {
+    const session = this.selectedSession();
+    if (!session)
+      return Promise.resolve();
+    return this.invoke(() => this.options.openInTern(session));
+  }
+  openInBrowser() {
+    const session = this.selectedSession();
+    if (!session)
+      return Promise.resolve();
+    return this.invoke(() => this.options.openInBrowser(session));
+  }
+  closeSelected() {
+    const session = this.selectedSession();
+    if (!session)
+      return Promise.resolve();
+    return this.invoke(() => this.options.closeSession(session));
+  }
+  canOpenInTern() {
+    return this.options.canOpenInTern();
+  }
+  hostPort() {
+    return this.options.getHostPort();
+  }
+  snapshotState() {
+    return this.snapshotController.state;
+  }
+  snapshot() {
+    return this.snapshotController;
+  }
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  dispose() {
+    this.active = false;
+    this.unsubscribeSnapshot();
+    this.listeners.clear();
+    this.snapshotController.clear();
+  }
+  selectedSession() {
+    if (this.selectedKey === undefined)
+      return;
+    return this.ready.find((summary) => summary.id === this.selectedKey);
+  }
+  invoke(run) {
+    let result;
+    try {
+      result = Promise.resolve(run());
+    } catch (error) {
+      this.reportError(error);
+      return Promise.resolve();
+    }
+    return result.catch((error) => {
+      this.reportError(error);
+    });
+  }
+  reportError(error) {
+    const message = error instanceof Error ? error.message : String(error);
+    this.options.onError?.(message);
+  }
+  notify() {
+    for (const listener of [...this.listeners])
+      listener();
+  }
+}
+
+// omp-extension/src/snapshot.ts
+import { existsSync as existsSync2 } from "fs";
+import { mkdtemp, rm } from "fs/promises";
+import { tmpdir } from "os";
+import path3 from "path";
+var DEFAULT_SNAPSHOT_WIDTH = 960;
+var DEFAULT_SNAPSHOT_HEIGHT = 640;
+var DEFAULT_SNAPSHOT_TIMEOUT_MS = 8000;
+var DEFAULT_SNAPSHOT_SETTLE_MS = 250;
+var NO_BROWSER_MESSAGE = "no Chromium browser found (install Chrome, Edge or Chromium, or set APPBRIDGE_BROWSER)";
+function envValue(env, key) {
+  const direct = env[key];
+  if (direct !== undefined)
+    return direct;
+  const lower = key.toLowerCase();
+  for (const [name, value] of Object.entries(env)) {
+    if (name.toLowerCase() === lower && value !== undefined)
+      return value;
+  }
+  return;
+}
+function findBrowserExecutable(env = process.env, platform = process.platform) {
+  const override = envValue(env, "APPBRIDGE_BROWSER");
+  if (override !== undefined && override.trim().length > 0) {
+    const candidate = override.trim();
+    if (existsSync2(candidate))
+      return candidate;
+  }
+  if (platform === "win32") {
+    const roots = [
+      envValue(env, "ProgramFiles"),
+      envValue(env, "ProgramFiles(x86)"),
+      envValue(env, "LOCALAPPDATA")
+    ];
+    const relatives = [
+      ["Microsoft", "Edge", "Application", "msedge.exe"],
+      ["Google", "Chrome", "Application", "chrome.exe"],
+      ["Chromium", "Application", "chrome.exe"]
+    ];
+    for (const root of roots) {
+      if (!root || root.trim().length === 0)
+        continue;
+      for (const relative of relatives) {
+        const candidate = path3.win32.join(root, ...relative);
+        if (existsSync2(candidate))
+          return candidate;
+      }
+    }
+    return null;
+  }
+  if (platform === "darwin") {
+    const candidates = [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+    ];
+    for (const candidate of candidates) {
+      if (existsSync2(candidate))
+        return candidate;
+    }
+    return null;
+  }
+  const pathEnv = envValue(env, "PATH") ?? "";
+  const dirs = pathEnv.split(":").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  const names = [
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "microsoft-edge",
+    "brave-browser"
+  ];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path3.join(dir, name);
+      if (existsSync2(candidate))
+        return candidate;
+    }
+  }
+  return null;
+}
+var PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+function parsePngSize(png) {
+  if (!(png instanceof Uint8Array) || png.byteLength < 24)
+    return null;
+  for (let index = 0;index < PNG_SIGNATURE.length; index += 1) {
+    if (png[index] !== PNG_SIGNATURE[index])
+      return null;
+  }
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  if (width <= 0 || height <= 0)
+    return null;
+  return { width, height };
+}
+function snapshotUrlForSession(url) {
+  const parsed = new URL(url);
+  parsed.searchParams.set("snapshot", "1");
+  return parsed.href;
+}
+function createAbortError() {
+  const error = new Error("snapshot capture aborted");
+  error.name = "AbortError";
+  return error;
+}
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    let cleanup = () => {};
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, Math.max(0, ms));
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(createAbortError());
+    };
+    cleanup = () => {
+      if (signal)
+        signal.removeEventListener("abort", onAbort);
+    };
+    if (signal)
+      signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function withDeadline(promise, deadline, signal, timeoutMessage) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
+    let cleanup = () => {};
+    const finish = (fn) => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      fn();
+    };
+    if (signal?.aborted) {
+      finish(() => reject(createAbortError()));
+      return;
+    }
+    const onAbort = () => finish(() => reject(createAbortError()));
+    if (signal)
+      signal.addEventListener("abort", onAbort, { once: true });
+    cleanup = () => {
+      if (signal)
+        signal.removeEventListener("abort", onAbort);
+    };
+    const remaining = deadline - Date.now();
+    timer = setTimeout(() => finish(() => reject(new Error(timeoutMessage))), Math.max(0, remaining));
+    promise.then((value) => finish(() => resolve(value)), (error) => finish(() => reject(error instanceof Error ? error : new Error(String(error)))));
+  });
+}
+async function waitForDevToolsPort(stderr, deadline, timeoutMessage, signal) {
+  const reader = stderr.getReader();
+  const decoder = new TextDecoder;
+  let buffer = "";
+  const readPromise = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done)
+          return null;
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          const match = /DevTools listening on ws:\/\/(?:127\.0\.0\.1|localhost):(\d+)\//.exec(buffer);
+          if (match)
+            return Number(match[1]);
+        }
+      }
+    } catch {
+      return null;
+    }
+  })();
+  readPromise.catch(() => {
+    return;
+  });
+  try {
+    const port = await withDeadline(readPromise, deadline, signal, timeoutMessage);
+    if (port === null)
+      throw new Error("browser exited before reporting a DevTools endpoint");
+    return port;
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {}
+  }
+}
+async function waitForPageTarget(port, deadline, timeoutMessage, signal) {
+  const endpoint = `http://127.0.0.1:${port}/json/list`;
+  let lastError;
+  while (true) {
+    if (signal?.aborted)
+      throw createAbortError();
+    const remaining = deadline - Date.now();
+    if (remaining <= 0)
+      throw new Error(timeoutMessage);
+    try {
+      const response = await fetch(endpoint, {
+        signal,
+        headers: { accept: "application/json" },
+        cache: "no-store"
+      });
+      if (response.ok) {
+        const list = await response.json();
+        if (Array.isArray(list)) {
+          for (const entry of list) {
+            if (!entry || typeof entry !== "object")
+              continue;
+            if (!("type" in entry) || !("webSocketDebuggerUrl" in entry))
+              continue;
+            if (entry.type === "page" && typeof entry.webSocketDebuggerUrl === "string") {
+              return entry.webSocketDebuggerUrl;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted)
+        throw createAbortError();
+      lastError = error;
+    }
+    if (lastError instanceof Error && lastError.name === "AbortError")
+      throw createAbortError();
+    const left = deadline - Date.now();
+    if (left <= 0)
+      throw new Error(timeoutMessage);
+    await abortableDelay(Math.min(50, left), signal);
+  }
+}
+
+class CdpConnection {
+  ws;
+  nextId = 1;
+  pending = new Map;
+  closedError = null;
+  constructor(ws) {
+    this.ws = ws;
+    ws.addEventListener("message", (event) => {
+      let parsed;
+      try {
+        parsed = JSON.parse(typeof event.data === "string" ? event.data : String(event.data));
+      } catch {
+        return;
+      }
+      if (!parsed || typeof parsed !== "object")
+        return;
+      const record = parsed;
+      const id = record.id;
+      if (typeof id !== "number")
+        return;
+      const entry = this.pending.get(id);
+      if (!entry)
+        return;
+      this.pending.delete(id);
+      const error = record.error;
+      if (error && typeof error === "object" && "message" in error) {
+        const message = error.message;
+        entry.reject(new Error(typeof message === "string" ? message : "CDP command failed"));
+      } else if (error) {
+        entry.reject(new Error("CDP command failed"));
+      } else {
+        entry.resolve(record.result);
+      }
+    });
+    ws.addEventListener("close", () => this.failPending(new Error("CDP connection closed")));
+    ws.addEventListener("error", () => this.failPending(new Error("CDP connection error")));
+  }
+  send(method, params) {
+    if (this.closedError)
+      return Promise.reject(this.closedError);
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        this.ws.send(JSON.stringify(params === undefined ? { id, method } : { id, method, params }));
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+  failPending(error) {
+    if (!this.closedError)
+      this.closedError = error;
+    const message = this.closedError;
+    for (const entry of this.pending.values())
+      entry.reject(message);
+    this.pending.clear();
+  }
+  abort(error) {
+    this.failPending(error);
+    this.close();
+  }
+  close() {
+    try {
+      this.ws.close();
+    } catch {}
+  }
+}
+async function connectDevTools(wsUrl, deadline, signal) {
+  const ws = new WebSocket(wsUrl);
+  const opened = new Promise((resolve, reject) => {
+    let settled = false;
+    let cleanup = () => {};
+    const finish = (fn) => {
+      if (settled)
+        return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+    const onOpen = () => finish(resolve);
+    const onError = () => finish(() => reject(new Error("failed to connect to browser DevTools")));
+    const onAbort = () => finish(() => reject(createAbortError()));
+    cleanup = () => {
+      ws.removeEventListener("open", onOpen);
+      ws.removeEventListener("error", onError);
+      if (signal)
+        signal.removeEventListener("abort", onAbort);
+    };
+    if (signal?.aborted) {
+      finish(() => reject(createAbortError()));
+      return;
+    }
+    ws.addEventListener("open", onOpen, { once: true });
+    ws.addEventListener("error", onError, { once: true });
+    if (signal)
+      signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await withDeadline(opened, deadline, signal, "timed out connecting to browser DevTools");
+    return ws;
+  } catch (error) {
+    try {
+      ws.close();
+    } catch {}
+    throw error;
+  }
+}
+async function waitForProcessExit(exited, timeoutMs) {
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const maybeUnref = timer;
+    if (typeof maybeUnref.unref === "function")
+      maybeUnref.unref();
+    exited.then(finish, finish);
+  });
+}
+async function removeProfileDir(dir) {
+  for (let attempt = 0;attempt < 2; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch {
+      if (attempt === 1)
+        return;
+      await abortableDelay(150);
+    }
+  }
+}
+function decodeBase64(data) {
+  return new Uint8Array(Buffer.from(data, "base64"));
+}
+function resolveBrowserPath(browserPath) {
+  if (browserPath !== undefined) {
+    if (browserPath === null)
+      throw new Error(NO_BROWSER_MESSAGE);
+    return browserPath;
+  }
+  const discovered = findBrowserExecutable(process.env, process.platform);
+  if (!discovered)
+    throw new Error(NO_BROWSER_MESSAGE);
+  return discovered;
+}
+async function captureSessionSnapshot(options) {
+  const width = options.width ?? DEFAULT_SNAPSHOT_WIDTH;
+  const height = options.height ?? DEFAULT_SNAPSHOT_HEIGHT;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS;
+  const settleMs = options.settleMs ?? DEFAULT_SNAPSHOT_SETTLE_MS;
+  const signal = options.signal;
+  if (signal?.aborted)
+    throw createAbortError();
+  const browser = resolveBrowserPath(options.browserPath);
+  const profileDir = await mkdtemp(path3.join(tmpdir(), "appbridge-snapshot-"));
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  const launchTimeout = `snapshot timeout after ${timeoutMs}ms launching browser`;
+  const renderTimeout = `snapshot timeout after ${timeoutMs}ms waiting for app render`;
+  let stopBrowser = null;
+  let exitPromise = null;
+  let cdp = null;
+  let socket = null;
+  let onAbort = null;
+  try {
+    const proc = Bun.spawn([
+      browser,
+      "--headless=new",
+      "--disable-gpu",
+      "--hide-scrollbars",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--mute-audio",
+      `--window-size=${width},${height}`,
+      `--user-data-dir=${profileDir}`,
+      "--remote-debugging-port=0",
+      "about:blank"
+    ], { stdout: "ignore", stderr: "pipe" });
+    stopBrowser = () => {
+      try {
+        proc.kill();
+      } catch {}
+    };
+    exitPromise = proc.exited;
+    const stderr = proc.stderr;
+    if (!stderr)
+      throw new Error("browser stderr was not piped");
+    const port = await waitForDevToolsPort(stderr, deadline, launchTimeout, signal);
+    const wsUrl = await waitForPageTarget(port, deadline, launchTimeout, signal);
+    socket = await connectDevTools(wsUrl, deadline, signal);
+    const connection = new CdpConnection(socket);
+    cdp = connection;
+    onAbort = () => {
+      try {
+        connection.abort(createAbortError());
+      } catch {}
+      stopBrowser?.();
+    };
+    if (signal) {
+      if (signal.aborted)
+        throw createAbortError();
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    const send = (method, params) => withDeadline(connection.send(method, params), deadline, signal, launchTimeout);
+    await send("Page.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    await send("Page.navigate", { url: snapshotUrlForSession(options.url) });
+    const readyExpression = "(window.__appbridgeSnapshotReady === true) ? 'ready' : ((typeof window.__appbridgeSnapshotError === 'string' && window.__appbridgeSnapshotError) ? ('error:' + window.__appbridgeSnapshotError) : '')";
+    while (true) {
+      if (signal?.aborted)
+        throw createAbortError();
+      if (Date.now() >= deadline)
+        throw new Error(renderTimeout);
+      const evaluated = await withDeadline(connection.send("Runtime.evaluate", {
+        expression: readyExpression,
+        returnByValue: true
+      }), deadline, signal, renderTimeout);
+      const value = evaluated?.result?.value;
+      if (value === "ready")
+        break;
+      if (typeof value === "string" && value.startsWith("error:")) {
+        throw new Error(value.slice("error:".length));
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0)
+        throw new Error(renderTimeout);
+      await abortableDelay(Math.min(100, remaining), signal);
+    }
+    await abortableDelay(settleMs, signal);
+    const captureDeadline = Date.now() + Math.max(1000, timeoutMs);
+    const screenshot = await withDeadline(connection.send("Page.captureScreenshot", { format: "png" }), captureDeadline, signal, "snapshot screenshot capture timed out");
+    const data = screenshot?.data;
+    if (typeof data !== "string" || data.length === 0) {
+      throw new Error("browser returned no screenshot data");
+    }
+    const png = decodeBase64(data);
+    const size = parsePngSize(png);
+    if (!size)
+      throw new Error("captured screenshot is not a valid PNG");
+    return { png, width: size.width, height: size.height };
+  } catch (error) {
+    if (signal?.aborted)
+      throw createAbortError();
+    throw error;
+  } finally {
+    if (onAbort && signal)
+      signal.removeEventListener("abort", onAbort);
+    if (cdp)
+      cdp.close();
+    else if (socket) {
+      try {
+        socket.close();
+      } catch {}
+    }
+    if (stopBrowser)
+      stopBrowser();
+    if (exitPromise) {
+      try {
+        await waitForProcessExit(exitPromise, 1500);
+      } catch {}
+    }
+    await removeProfileDir(profileDir);
+  }
+}
+async function defaultLoadBlobRegistry() {
+  try {
+    const specifier = "@oh-my-pi/pi-tui/native/blobs";
+    const loaded = await import(specifier);
+    if (!loaded || typeof loaded !== "object")
+      return null;
+    if (!("registerBlob" in loaded) || !("releaseBlob" in loaded))
+      return null;
+    const registerBlob = loaded.registerBlob;
+    const releaseBlob = loaded.releaseBlob;
+    if (typeof registerBlob !== "function" || typeof releaseBlob !== "function")
+      return null;
+    return {
+      register: (bytes, mime) => {
+        const id = registerBlob.call(loaded, bytes, mime);
+        if (typeof id !== "string")
+          throw new Error("registerBlob returned a non-string id");
+        return id;
+      },
+      release: (id) => {
+        releaseBlob.call(loaded, id);
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+class SnapshotController {
+  capture;
+  browserPath;
+  loadBlobRegistry;
+  width;
+  height;
+  timeoutMs;
+  settleMs;
+  now;
+  listeners = new Set;
+  stateValue = { status: "idle" };
+  blob = null;
+  abortController = null;
+  generation = 0;
+  disposed = false;
+  constructor(options = {}) {
+    this.capture = options.capture ?? captureSessionSnapshot;
+    this.browserPath = options.browserPath ?? (() => findBrowserExecutable(process.env, process.platform));
+    this.loadBlobRegistry = options.loadBlobRegistry ?? defaultLoadBlobRegistry;
+    this.width = options.width ?? DEFAULT_SNAPSHOT_WIDTH;
+    this.height = options.height ?? DEFAULT_SNAPSHOT_HEIGHT;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS;
+    this.settleMs = options.settleMs ?? DEFAULT_SNAPSHOT_SETTLE_MS;
+    this.now = options.now ?? (() => Date.now());
+  }
+  get state() {
+    return this.stateValue;
+  }
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  select(session) {
+    if (this.disposed)
+      return;
+    if ((this.stateValue.status === "loading" || this.stateValue.status === "ready") && this.stateValue.sessionId === session.id) {
+      return;
+    }
+    this.beginCapture(session);
+  }
+  recapture(session) {
+    if (this.disposed)
+      return;
+    this.beginCapture(session);
+  }
+  clear() {
+    this.abortController?.abort();
+    this.abortController = null;
+    this.generation += 1;
+    this.releaseBlob();
+    this.stateValue = { status: "idle" };
+    this.notify();
+  }
+  dispose() {
+    if (this.disposed)
+      return;
+    this.disposed = true;
+    this.clear();
+    this.listeners.clear();
+  }
+  notify() {
+    const snapshot = this.stateValue;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(snapshot);
+      } catch {}
+    }
+  }
+  releaseBlob() {
+    const current = this.blob;
+    this.blob = null;
+    if (!current)
+      return;
+    try {
+      current.registry.release(current.id);
+    } catch {}
+  }
+  beginCapture(session) {
+    this.releaseBlob();
+    this.abortController?.abort();
+    const controller = new AbortController;
+    this.abortController = controller;
+    const generation = ++this.generation;
+    this.stateValue = { status: "loading", sessionId: session.id };
+    this.notify();
+    this.runCapture(session, generation, controller.signal);
+  }
+  async runCapture(session, generation, signal) {
+    try {
+      let browser;
+      try {
+        browser = this.browserPath();
+      } catch (error) {
+        this.fail(generation, session.id, error);
+        return;
+      }
+      if (browser === null) {
+        this.fail(generation, session.id, new Error(NO_BROWSER_MESSAGE));
+        return;
+      }
+      const result = await this.capture({
+        url: session.url,
+        width: this.width,
+        height: this.height,
+        timeoutMs: this.timeoutMs,
+        settleMs: this.settleMs,
+        signal,
+        browserPath: browser
+      });
+      if (generation !== this.generation)
+        return;
+      const registry = await this.loadBlobRegistry();
+      if (generation !== this.generation)
+        return;
+      let blobId;
+      if (registry) {
+        blobId = registry.register(result.png, "image/png");
+        if (generation !== this.generation) {
+          try {
+            registry.release(blobId);
+          } catch {}
+          return;
+        }
+        this.blob = { id: blobId, registry };
+      }
+      const state = {
+        status: "ready",
+        sessionId: session.id,
+        width: result.width,
+        height: result.height,
+        bytes: result.png.byteLength,
+        capturedAt: this.now()
+      };
+      if (blobId !== undefined)
+        state.blobId = blobId;
+      this.stateValue = state;
+      this.notify();
+    } catch (error) {
+      this.fail(generation, session.id, error);
+    }
+  }
+  fail(generation, sessionId, error) {
+    if (generation !== this.generation)
+      return;
+    this.stateValue = {
+      status: "error",
+      sessionId,
+      error: errorMessage(error)
+    };
+    this.notify();
+  }
+}
+
 // omp-extension/src/extension.ts
 var CONTEXT_CUSTOM_TYPE = "appbridge-context";
 var TERN_SESSION_WIDTH = 960;
@@ -27193,12 +28335,16 @@ ${session.url}`;
   await pi.exec("tern", ["focus", String(block)]);
   return `opened in Tern block ${block}`;
 }
-function errorMessage(error) {
+function errorMessage2(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function isSubagent(ctx) {
   return ctx.agent?.kind === "sub";
 }
+var defaultOpenManager = async (ctx, model) => {
+  const mod = await Promise.resolve().then(() => (init_manager(), {}));
+  await openAppManager(ctx, model);
+};
 function registerAppbridge(pi, deps) {
   let host = null;
   let starting = null;
@@ -27206,6 +28352,43 @@ function registerAppbridge(pi, deps) {
   let uiCtx;
   const insideTern = (process.env.TERN_PANE ?? "").trim().length > 0;
   const ternPane = ternPaneFromEnv();
+  const hostOnLog = (entry) => {
+    const detail = entry.message ?? "";
+    if (entry.data !== undefined) {
+      pi.logger.debug(`[appbridge] ${entry.level} ${detail}`, entry.data);
+    } else {
+      pi.logger.debug(`[appbridge] ${entry.level} ${detail}`);
+    }
+  };
+  const onLog = (message, data) => {
+    if (data !== undefined) {
+      pi.logger.debug(`[appbridge] snapshot: ${message}`, data);
+    } else {
+      pi.logger.debug(`[appbridge] snapshot: ${message}`);
+    }
+  };
+  const snapshotController = new SnapshotController({ width: 960, height: 640, onLog });
+  const managerModel = new AppManagerModel({
+    snapshot: snapshotController,
+    getHostPort: () => host?.port,
+    canOpenInTern: () => insideTern,
+    openInTern: async (session) => {
+      if (!insideTern)
+        await openExternal(pi, session.url);
+      else
+        await openSessionInTern(pi, session);
+    },
+    openInBrowser: async (session) => {
+      await openExternal(pi, session.url);
+    },
+    closeSession: async (session) => {
+      host?.closeApp(session.id);
+      refreshWidget();
+    },
+    onError: (message) => {
+      pi.logger.debug(`[appbridge] manager error: ${message}`);
+    }
+  });
   const toolMap = new Map;
   const hiddenTools = new Set;
   const pendingCalls = new Map;
@@ -27230,7 +28413,7 @@ function registerAppbridge(pi, deps) {
       try {
         tools = await active.listServerTools(server);
       } catch (error) {
-        pi.logger.debug(`[appbridge] listServerTools failed for ${server}: ${errorMessage(error)}`);
+        pi.logger.debug(`[appbridge] listServerTools failed for ${server}: ${errorMessage2(error)}`);
         for (const [name, entry] of toolMap) {
           if (entry.server === server)
             nextToolMap.set(name, entry);
@@ -27294,14 +28477,7 @@ function registerAppbridge(pi, deps) {
         openExternal(pi, url);
       },
       onRequestDisplayMode: (mode) => mode,
-      onLog: (entry) => {
-        const detail = entry.message ?? "";
-        if (entry.data !== undefined) {
-          pi.logger.debug(`[appbridge] ${entry.level} ${detail}`, entry.data);
-        } else {
-          pi.logger.debug(`[appbridge] ${entry.level} ${detail}`);
-        }
-      }
+      onLog: hostOnLog
     });
   });
   let widgetSelectedId;
@@ -27354,9 +28530,32 @@ function registerAppbridge(pi, deps) {
         return;
       widgetSelectedId = id;
       refreshWidget();
+    },
+    manage: () => {
+      const ctx = uiCtx;
+      if (ctx)
+        openManager(ctx);
     }
   };
+  async function openManager(ctx) {
+    if (isSubagent(ctx)) {
+      ctx.ui.notify("appbridge is only available in the main session", "warning");
+      return;
+    }
+    if (!host) {
+      ctx.ui.notify(hostError ? `appbridge: not running \u2014 ${hostError}` : "appbridge: not running", hostError ? "error" : "warning");
+      return;
+    }
+    const ready = host.store.summary().filter((summary) => summary.status === "ready");
+    if (ready.length === 0) {
+      ctx.ui.notify("appbridge: no ready sessions", "info");
+      return;
+    }
+    managerModel.setSessions(host.store.summary());
+    await (deps.openManager ?? defaultOpenManager)(ctx, managerModel);
+  }
   function refreshWidget() {
+    managerModel.setSessions(host?.store.summary() ?? []);
     const ctx = uiCtx;
     if (!ctx || isSubagent(ctx) || !ctx.hasUI)
       return;
@@ -27370,7 +28569,7 @@ function registerAppbridge(pi, deps) {
         ctx.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: HOST_WIDGET_PLACEMENT });
       }
     } catch (error) {
-      pi.logger.debug(`[appbridge] failed to update widget: ${errorMessage(error)}`);
+      pi.logger.debug(`[appbridge] failed to update widget: ${errorMessage2(error)}`);
     }
   }
   async function startHost(cwd) {
@@ -27387,7 +28586,7 @@ function registerAppbridge(pi, deps) {
         refreshWidget();
         return created;
       } catch (error) {
-        hostError = errorMessage(error);
+        hostError = errorMessage2(error);
         pi.logger.error(`[appbridge] failed to start: ${hostError}`);
         refreshWidget();
         throw error;
@@ -27416,7 +28615,7 @@ function registerAppbridge(pi, deps) {
       try {
         await active.stop();
       } catch (error) {
-        pi.logger.debug(`[appbridge] stop failed: ${errorMessage(error)}`);
+        pi.logger.debug(`[appbridge] stop failed: ${errorMessage2(error)}`);
       }
     }
     refreshWidget();
@@ -27433,11 +28632,11 @@ function registerAppbridge(pi, deps) {
     try {
       await startHost(ctx.cwd);
     } catch (error) {
-      pi.logger.error(`[appbridge] failed to start: ${errorMessage(error)}`);
+      pi.logger.error(`[appbridge] failed to start: ${errorMessage2(error)}`);
       return;
     }
     await refreshUiTools().catch((error) => {
-      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage2(error)}`);
     });
   });
   pi.on("session_switch", async (_event, ctx) => {
@@ -27446,7 +28645,7 @@ function registerAppbridge(pi, deps) {
     uiCtx = ctx;
     refreshWidget();
     await refreshUiTools().catch((error) => {
-      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage2(error)}`);
     });
   });
   pi.on("mcp_notification", async (event, ctx) => {
@@ -27456,7 +28655,7 @@ function registerAppbridge(pi, deps) {
     if (typeof e.method === "string" && (e.method.includes("tools/list_changed") || e.method.includes("resources/list_changed"))) {
       host?.invalidateToolCache(e.server);
       await refreshUiTools().catch((error) => {
-        pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+        pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage2(error)}`);
       });
     }
   });
@@ -27483,11 +28682,13 @@ function registerAppbridge(pi, deps) {
       try {
         current.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: HOST_WIDGET_PLACEMENT });
       } catch (error) {
-        pi.logger.debug(`[appbridge] failed to clear widget: ${errorMessage(error)}`);
+        pi.logger.debug(`[appbridge] failed to clear widget: ${errorMessage2(error)}`);
       }
     }
     uiCtx = undefined;
     await stopHost();
+    managerModel.setActive(false);
+    snapshotController.clear();
   });
   pi.on("tool_result", async (event, ctx) => {
     if (isSubagent(ctx))
@@ -27500,7 +28701,7 @@ function registerAppbridge(pi, deps) {
         const knownMcpTool = (pi.getAllTools?.() ?? []).some((tool) => tool.name === event.toolName && typeof tool.mcpServerName === "string");
         if (event.toolName.startsWith("mcp__") || knownMcpTool) {
           await refreshUiTools().catch((error) => {
-            pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+            pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage2(error)}`);
           });
         }
       }
@@ -27514,14 +28715,20 @@ function registerAppbridge(pi, deps) {
         refreshWidget();
       }
     } catch (error) {
-      pi.logger.debug(`[appbridge] tool_result handling failed: ${errorMessage(error)}`);
+      pi.logger.debug(`[appbridge] tool_result handling failed: ${errorMessage2(error)}`);
     } finally {
       if (callId !== undefined)
         pendingCalls.delete(callId);
     }
   });
+  pi.registerShortcut?.("ctrl+shift+a", {
+    description: "Open MCP Apps manager",
+    handler: (ctx) => {
+      openManager(ctx);
+    }
+  });
   pi.registerCommand("appbridge", {
-    description: "Manage MCP Apps bridge sessions (status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host))",
+    description: "Manage MCP Apps bridge sessions (status | list | ui | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host))",
     handler: async (rawArgs, ctx) => {
       if (isSubagent(ctx)) {
         ctx.ui.notify("appbridge is only available in the main session", "warning");
@@ -27531,6 +28738,10 @@ function registerAppbridge(pi, deps) {
       const tokens = rawArgs.trim().split(/\s+/).filter((token) => token.length > 0);
       const subcommand = (tokens[0] ?? "status").toLowerCase();
       try {
+        if (subcommand === "ui") {
+          await openManager(ctx);
+          return;
+        }
         if (subcommand === "status") {
           if (!host) {
             ctx.ui.notify(hostError ? `appbridge: not running \u2014 ${hostError}` : "appbridge: not running", "info");
@@ -27560,7 +28771,7 @@ function registerAppbridge(pi, deps) {
             const active = await restartHost(ctx.cwd);
             ctx.ui.notify(`appbridge: restarted on 127.0.0.1:${active.port}`, "info");
           } catch (error) {
-            ctx.ui.notify(`appbridge: ${errorMessage(error)}`, "error");
+            ctx.ui.notify(`appbridge: ${errorMessage2(error)}`, "error");
           }
           return;
         }
@@ -27626,7 +28837,7 @@ function registerAppbridge(pi, deps) {
           try {
             detail = await openSessionInTern(pi, target);
           } catch (error) {
-            detail = `could not run Tern (${errorMessage(error)}). Open the URL manually:
+            detail = `could not run Tern (${errorMessage2(error)}). Open the URL manually:
 ${target.url}`;
           }
           ctx.ui.notify(`appbridge: ${target.title} (${target.id}) \u2014 ${detail}`, "info");
@@ -27663,16 +28874,16 @@ ${target.url}`;
 ${summary.url}`, "info");
           return;
         }
-        ctx.ui.notify("Usage: appbridge status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host)", "warning");
+        ctx.ui.notify("Usage: appbridge status | list | ui | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host)", "warning");
       } catch (error) {
-        ctx.ui.notify(`appbridge: ${errorMessage(error)}`, "error");
+        ctx.ui.notify(`appbridge: ${errorMessage2(error)}`, "error");
       }
     }
   });
 }
 
 // omp-extension/src/widget.tsx
-import { jsxDEV as jsxDEV2 } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
+import { jsxDEV as jsxDEV3 } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
 function escapeMdLabel(text) {
   return text.replace(/([\\\[\]])/g, "\\$1");
 }
@@ -27693,26 +28904,40 @@ function hostWidget(state, actions) {
   if (!selected) {
     if (state.status !== "error")
       return;
-    return /* @__PURE__ */ jsxDEV2("text", {
+    return /* @__PURE__ */ jsxDEV3("text", {
       text: `MCP Apps \xB7 appbridge error: ${state.error ?? "failed to start"} \u2014 /appbridge restart`
     }, undefined, false, undefined, this);
   }
-  return /* @__PURE__ */ jsxDEV2("col", {
+  return /* @__PURE__ */ jsxDEV3("col", {
     onAction: (action, event) => {
       if (action === "select" && typeof event?.value === "string")
         actions.select(event.value);
+      else if (action === "manage")
+        actions.manage();
     },
     children: [
-      state.ready.length > 1 && /* @__PURE__ */ jsxDEV2("tabs", {
+      state.ready.length > 1 && /* @__PURE__ */ jsxDEV3("tabs", {
         variant: "segmented",
         items: tabItems(state),
         active: selected.id,
         actions: { click: "select" },
         onSelect: (item) => actions.select(item)
       }, "apps", false, undefined, this),
-      /* @__PURE__ */ jsxDEV2("md", {
-        text: `[\u2197 ${escapeMdLabel(selected.title)}](${selected.url})`
-      }, undefined, false, undefined, this)
+      /* @__PURE__ */ jsxDEV3("row", {
+        gap: "sm",
+        align: "center",
+        children: [
+          /* @__PURE__ */ jsxDEV3("md", {
+            text: `[\u2197 ${escapeMdLabel(selected.title)}](${selected.url})`
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsxDEV3("button", {
+            size: "sm",
+            role: "omp.btn",
+            text: "Manage",
+            actions: { click: "manage" }
+          }, "manage", false, undefined, this)
+        ]
+      }, "link", true, undefined, this)
     ]
   }, undefined, true, undefined, this);
 }

@@ -47,23 +47,25 @@ Empty domain lists are omitted; invalid values containing whitespace, `;`, or ne
 
 - Port: when neither `options.port` nor a valid `APPBRIDGE_PORT` env is set, `AppBridgeHost.start()` tries `17337`–`17346` in order, then `0` (ephemeral), advancing to the next candidate when binding fails (Bun's "Failed to start server. Is port X in use?"); if every candidate fails the last error is rethrown. An explicit `options.port`/`APPBRIDGE_PORT` does **not** fall back unless `AppBridgeHostOptions.fallbackPorts` is supplied programmatically (tried in order after it). `0` alone picks an ephemeral port. `host.port`/`host.baseUrl` reflect the bound port.
 - Each app session gets a random 32-hex-character `token` and an 8-byte (`16`-hex-character) id. Every `/a/:id/*` and `/ws/:id` request must carry `?token=<token>`; otherwise `401`.
-- Host lifecycle and omp UI: hosting and the widget run in the main omp session only; subagent sessions (`ctx.agent.kind === "sub"`) do not start/host appbridge, discover tool metadata, or register/refresh the widget, and their `/appbridge` commands notify that appbridge is main-session only. The extension keeps a widget (`key: "appbridge"`, placement `"belowEditor"`, re-set on every state change) mounted only when at least one ready app exists or the host status is `error`; otherwise it is removed and nothing is shown. When ready apps exist it shows a segmented `<tabs>` carousel when more than one exists (newest auto-selected; duplicate titles get `#1`/`#2` suffixes) and the selected app's clickable markdown link `[↗ <title>](<url>)`; when the host is errored with no ready app it shows one line `MCP Apps · appbridge error: <error> — /appbridge restart`. The widget has no status/port line, raw-URL toggle, or host control buttons; `/appbridge restart` stops the active host then starts a fresh host (notifying the new URL/port); `/appbridge stop` closes the host; `/appbridge status|list|open|close|close-all` inspect and manage sessions.
+- Host lifecycle and omp UI: hosting and the widget run in the main omp session only; subagent sessions (`ctx.agent.kind === "sub"`) do not start/host appbridge, discover tool metadata, or register/refresh the widget, and their `/appbridge` commands notify that appbridge is main-session only. The extension keeps a widget (`key: "appbridge"`, placement `"belowEditor"`, re-set on every state change) mounted only when at least one ready app exists or the host status is `error`; otherwise it is removed and nothing is shown. When ready apps exist it shows a segmented `<tabs>` carousel when more than one exists (newest auto-selected; duplicate titles get `#1`/`#2` suffixes), the selected app's clickable markdown link `[↗ <title>](<url>)`, and a `Manage` button that opens the manager overlay; when the host is errored with no ready app it shows one line `MCP Apps · appbridge error: <error> — /appbridge restart`. The widget has no status/port line, raw-URL toggle, or host lifecycle controls; `/appbridge restart` stops the active host then starts a fresh host (notifying the new URL/port); `/appbridge stop` closes the host; `/appbridge status|list|ui|open|close|close-all` inspect and manage sessions.
+- Manager overlay: opened by `/appbridge ui` (`ui` subcommand), keyboard shortcut `ctrl+shift+a`, or the widget's `Manage` button; requires an interactive TUI and notifies when the host is not running or there are no ready sessions. Header `MCP Apps · N ready · host 127.0.0.1:<port>` (`host not running` when the host has no bound port); compact left ready-session list (title, `server · tool`; click selects; `↑`/`↓` or `j`/`k` move); right pane previews the selected session only, with a PNG snapshot captured on selection (loading spinner; error `snapshot unavailable: …`; inline `<image>`; text fallback `snapshot captured W×H · inline image rendering unavailable in this host`), metadata `server · tool · W×H · KB`, and buttons `Open in Tern` (disabled outside Tern), `Open in browser`, `Recapture`, `Close app`. Keys: `↑`/`↓` (`j`/`k`) select, `Enter` open (Tern inside Tern, else browser), `b` browser, `r` recapture, `x` close app, `Esc` close. Only one captured session is held at a time; the previous snapshot blob is released on selection change and manager close.
+- Snapshot mode: the manager reaches the session through a headless Chromium-family browser located via `APPBRIDGE_BROWSER` or standard Edge/Chrome/Chromium paths/`PATH`, driven over CDP, loading the shim URL with `?snapshot=1`, waiting for `window.__appbridgeSnapshotReady` (or `window.__appbridgeSnapshotError`), then `Page.captureScreenshot`. In snapshot mode the shim appends `snapshot=1` to its `/ws/<id>` URL; the host tracks snapshot sockets separately from the live viewer socket so the live socket is never replaced or closed; broadcasts (`sendToSession`/`notifySession`) go to live sockets only. Snapshot replay relies on the shim re-sending the stored manifest `toolInput`/`toolResult` on load.
 - Ready sessions always post a transcript link row (`postSessionLink`, `customType: "appbridge-link"`, `excludeFromContext: true`, clickable markdown link) from tool handling and `/appbridge open <server> <tool>`, regardless of whether omp runs inside Tern. `/appbridge open <session-id>` keeps the optional Tern CLI open when `TERN_PANE` is set (`tern browser` + `tern focus` anchored to the session's `owner` or `TERN_PANE`), else posts the link row and prints the URL; if Tern is unreachable it falls back to the URL text. Worst case (plain terminal, no Tern availability) the widget and transcript row give the URL to open manually.
-- A newer WebSocket for the same session takes over: earlier sockets are closed with code `4001` ("session reopened in another window"). Each session has one active shim WebSocket.
+- A newer live WebSocket for the same session takes over: earlier live sockets are closed with code `4001` ("session reopened in another window"). Each session has one active live shim WebSocket; snapshot sockets (`?snapshot=1`) are tracked separately, never replace or close the live socket, and receive no broadcasts from the extension.
 
 ### HTTP routes
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.9", sessions: number }` |
+| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.10", sessions: number }` |
 | GET | `/apps` | `{ sessions: AppSessionSummary[] }` |
-| GET | `/a/:id/?token=…` | `200 text/html` — `public/shim.html` |
+| GET | `/a/:id/?token=…` | `200 text/html` — `public/shim.html` (`?snapshot=1` puts the shim in snapshot mode) |
 | GET | `/a/:id/app.json?token=…` | `200 application/json` — `AppManifest` |
 | GET | `/a/:id/app.html?token=…` | `200 text/html; charset=utf-8` — the app HTML, with `Content-Security-Policy: buildAppCsp(meta.csp)` |
-| GET | `/a/:id/state?token=…` | `200 application/json` — debug state: `{ id, status, ready, wsConnections, lastSize, hostContext, methodCounts }` |
+| GET | `/a/:id/state?token=…` | `200 application/json` — debug state: `{ id, status, ready, wsConnections, snapshotConnections, lastSize, hostContext, methodCounts }` (`wsConnections` counts live sockets only; `snapshotConnections` counts snapshot sockets) |
 | POST | `/a/:id/close?token=…` | ends the session: sends `app/teardown` over its WS, closes its sockets, marks it `closed` (`200 {ok:true,id}`; `401` bad token; `405` non-POST). Idempotent. |
 | GET | `/assets/shim.js` | `200 text/javascript` — `public/shim.js` (built; `503` with a "run bun run build:shim" hint when absent) |
-| WS | `/ws/:id?token=…` | bridge socket (JSON-RPC 2.0 subset, below); at most one active socket per session — a newer connection replaces earlier ones (closed with code `4001`) |
+| WS | `/ws/:id?token=…` | bridge socket (JSON-RPC 2.0 subset, below); at most one active live socket per session — a newer live connection replaces earlier ones (closed with code `4001`). `?snapshot=1` opens a snapshot socket tracked separately: it never replaces or closes the live viewer socket, and extension broadcasts go to live sockets only. |
 
 `AppSessionSummary`:
 
@@ -187,13 +189,13 @@ Closing a session (`/appbridge close`, `close-all`, `POST /a/:id/close`, or `/ap
 
 1. Derive `sessionId` from `location.pathname` (`/a/<id>/`) and `token` from `location.search`.
 2. `GET ./app.json?token=…` → `manifest`. Set border styling from `manifest.prefersBorder` (`true` borders, `false` transparent, omitted auto). Create `<iframe sandbox=manifest.sandbox src=manifest.htmlUrl>` inside `#root`; set `allow` via `buildAllowAttribute(manifest.permissions)` when declared. Apply the initial display mode (`inline` or `fullscreen`) class to `#root`.
-3. Open `ws(s)://${location.host}/ws/${sessionId}?token=…`; JSON-RPC `call(method, params)` / `notify(method, params)`.
+3. Open `ws(s)://${location.host}/ws/${sessionId}?token=…`, appending `snapshot=1` as a query parameter to that URL when the page URL carries `?snapshot=1`; JSON-RPC `call(method, params)` / `notify(method, params)`.
 4. Create the bridge with host capabilities advertising `openLinks`, `serverTools`, `serverResources`, `logging`, `updateModelContext` (`text` + `structuredContent`), `message` (`text`), and `sandbox` (`csp`/`permissions`) when the manifest declares them:
 
 ```ts
 const bridge = new AppBridge(
   null, // no embedded MCP client: every MCP call is forwarded over the WS to the extension
-  { name: "omp-appbridge", version: "0.0.9" },
+  { name: "omp-appbridge", version: "0.0.10" },
   {
     openLinks: {},
     serverTools: {},
@@ -227,6 +229,7 @@ const bridge = new AppBridge(
 6. `await bridge.connect(new PostMessageTransport(iframe.contentWindow, iframe.contentWindow))`.
 7. On extension messages: `app/hostContext` merges the partial update into the current host context, applies any display-mode change, calls `bridge.setHostContext(next)`, and replies `{}`; `app/toolResult` → `bridge.sendToolResult(result)`; `app/toolCancelled` → `bridge.sendToolCancelled(...)`; `app/teardown` → teardown and close.
 8. Show a visible error banner in `#root` when `app.json` or the WebSocket fails.
+9. In snapshot mode (`?snapshot=1`) the shim relies on the same `oninitialized` replay of the stored manifest `toolInput`/`toolResult` on load, sets `window.__appbridgeSnapshotReady` once the bridge/replay is ready, and sets `window.__appbridgeSnapshotError` on a manifest/WebSocket error; its snapshot socket keeps the live viewer socket alive.
 
 The shim bundle is built with `bun run --cwd omp-extension build:shim` → `omp-extension/public/shim.js` (gitignored).
 
