@@ -15,11 +15,10 @@
 --   * auto:    poll `/apps`; a newly ready session opens over the pane that
 --              initiated it (`session.owner`, the omp pane's `TERN_PANE`),
 --              falling back to the focused/first agent pane of that host.
---              Auto-open happens only in the Tern window that initiated the
---              session: its omp process stamps `session.window` with the
---              window key (`TERN_WINDOW_KEY`), or, without it, the session's
---              `session.owner` must be the qualifying pane visible in this
---              window. Other windows leave the session for manual open.
+--              Auto-open happens only in the Tern window showing that pane:
+--              `session.owner` must qualify as a block of the session's host
+--              in this window's tabs. Other windows, and sessions whose owner
+--              is unknown or not in this window, are manual-open only.
 --              `tern.kv` `auto_open = false` disables this.
 --   * picker:  `MCP Apps: Pick…` lists every ready session (`cx:pick`).
 --   * rows:    one palette row per ready session (`MCP Apps: Open <title> (id)`).
@@ -323,36 +322,17 @@ local function find_owner(cx: WindowCx, session: { [string]: any }): number?
 	return first_any
 end
 
--- This window's key, as `tern … --window KEY` takes it (`""` for the first
--- window). nil on an older Tern without `cx:window_key`.
-local function current_window_key(cx: WindowCx): string?
-	local ok, key = pcall(function()
-		return cx:window_key()
-	end)
-	if ok and type(key) == "string" then
-		return key
-	end
-	return nil
-end
-
--- True only in the Tern window that initiated `session`: its omp process
--- stamped `session.window` with the window key (`TERN_WINDOW_KEY`), or, when
--- that is absent (older omp, or a Tern without `window_key()`),
--- `session.owner` is the qualifying pane of the session's host visible here.
--- Every other window leaves the session for manual open; a session with
--- neither is manual-open only.
+-- Auto-open only in the Tern window that shows the pane which initiated
+-- `session`: its omp process's `TERN_PANE` (`session.owner`), verified as a
+-- block of the session's host in this window's tabs. Tern sessions are
+-- window-scoped, so other windows leave the session for manual open; a
+-- session with no qualifying owner is manual-open only.
 local function auto_open_here(cx: WindowCx, session: { [string]: any }): boolean
-	if type(session.window) == "string" then
-		local key = current_window_key(cx)
-		if key ~= nil then
-			return key == session.window
-		end
-	end
 	local owner = session.owner
-	if owner ~= nil then
-		return find_owner(cx, session) == owner
+	if type(owner) ~= "number" then
+		return false
 	end
-	return false
+	return find_owner(cx, session) == owner
 end
 
 -- Focus a browser block; focus is best-effort and never fails an open.
@@ -842,13 +822,13 @@ local function close_stale_blocks(cx: WindowCx, ready_list: { { [string]: any } 
 end
 
 -- Poll `/apps`; open the newest ready session that was not in the previous
--- snapshot, only in the window that initiated it (`auto_open_here`: its
--- `session.window` key, or `session.owner` when `window` is absent). A source's
--- first successful snapshot is only its baseline (so sessions that already
--- existed, or a host that just connected, are not opened). Blocks of sessions
--- that became closed (or vanished) are closed when the ready set changes, or
--- after a few consecutive empty polls (a dead extension/omp) — never on every
--- poll.
+-- snapshot, only in the window showing its initiating pane (`auto_open_here`:
+-- `session.owner` qualifies as a block of the session's host in this
+-- window's tabs). A source's first successful snapshot is only its baseline
+-- (so sessions that already existed, or a host that just connected, are not
+-- opened). Blocks of sessions that became closed (or vanished) are closed
+-- when the ready set changes, or after a few consecutive empty polls (a dead
+-- extension/omp) — never on every poll.
 local function poll_once(cx: WindowCx)
 	if poll_in_flight then
 		return
