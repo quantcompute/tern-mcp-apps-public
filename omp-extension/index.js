@@ -25885,6 +25885,8 @@ class SessionStore {
       session.csp = input.csp;
     if (input.owner !== undefined)
       session.owner = input.owner;
+    if (input.window !== undefined)
+      session.window = input.window;
     this.sessions.set(id, session);
     return session;
   }
@@ -25916,7 +25918,8 @@ class SessionStore {
       url: session.url,
       status: session.status,
       createdAt: session.createdAt,
-      ...session.owner !== undefined ? { owner: session.owner } : {}
+      ...session.owner !== undefined ? { owner: session.owner } : {},
+      ...session.window !== undefined ? { window: session.window } : {}
     };
   }
   buildManifest(session) {
@@ -25963,7 +25966,7 @@ class SessionStore {
 // omp-extension/src/host.ts
 var DEFAULT_PORT = 17337;
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.4";
+var BRIDGE_VERSION = "0.0.5";
 function ternPaneFromEnv() {
   const raw = (process.env.TERN_PANE ?? "").trim();
   return /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -26253,7 +26256,8 @@ class AppBridgeHost {
       toolInput: args,
       toolResult,
       hostContext,
-      ...this.options.owner !== undefined ? { owner: this.options.owner } : {}
+      ...this.options.owner !== undefined ? { owner: this.options.owner } : {},
+      ...this.options.window !== undefined ? { window: this.options.window } : {}
     });
     return this.store.toSummary(session);
   }
@@ -26341,7 +26345,14 @@ class AppBridgeHost {
       set = new Set;
       this.sockets.set(id, set);
     }
+    const previous = [...set];
     set.add(ws);
+    for (const old of previous) {
+      set.delete(old);
+      try {
+        old.close(4001, "session reopened in another window");
+      } catch {}
+    }
   }
   handleWsClose(ws) {
     const id = ws.data.sessionId;
@@ -26766,7 +26777,7 @@ class McpClientPoolImpl {
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
         fetch: (input, init) => this.fetchWithResolvedHeaders(config, cache, input, init)
       });
-      const client = new Client({ name: "omp-appbridge", version: "0.0.4" });
+      const client = new Client({ name: "omp-appbridge", version: "0.0.5" });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;
@@ -26940,7 +26951,8 @@ async function openSessionInTern(pi, session) {
   };
   if (owner !== undefined)
     op.owner = owner;
-  const opened = await pi.exec("tern", ["browser", JSON.stringify(op)]);
+  const base = session.window !== undefined ? ["--window", session.window] : [];
+  const opened = await pi.exec("tern", [...base, "browser", JSON.stringify(op)]);
   if (opened.code !== 0) {
     const detail = opened.stderr.trim() || `exit ${opened.code}`;
     return `Tern did not open it (${detail}). Open the URL manually:
@@ -26959,7 +26971,7 @@ ${session.url}`;
     return `Unexpected Tern reply: ${opened.stdout.trim()}
 ${session.url}`;
   }
-  await pi.exec("tern", ["focus", String(block)]);
+  await pi.exec("tern", [...base, "focus", String(block)]);
   return `opened in Tern block ${block}`;
 }
 function errorMessage(error) {
@@ -26970,6 +26982,7 @@ function appbridge(pi) {
   let starting = null;
   const insideTern = (process.env.TERN_PANE ?? "").trim().length > 0;
   const ternPane = ternPaneFromEnv();
+  const ternWindow = insideTern ? process.env.TERN_WINDOW_KEY ?? "" : undefined;
   registerLinkRowRenderer(pi);
   async function startHost(cwd) {
     if (host)
@@ -26986,6 +26999,7 @@ function appbridge(pi) {
         mcp,
         servers: loaded.servers,
         owner: ternPane,
+        window: ternWindow,
         onMessage: (text) => {
           pi.sendUserMessage(text);
         },

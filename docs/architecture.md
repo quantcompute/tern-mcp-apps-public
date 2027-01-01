@@ -10,7 +10,7 @@ See [bridge-protocol.md](./bridge-protocol.md) for the authoritative route names
 | --- | --- | --- | --- |
 | omp extension | `omp-extension/src/**` | omp (Bun) | Registers the `/appbridge` command and a `tool_result` hook. Accepts inline `_meta.ui.resourceUri` UI resources, reads `ui://…` resources from the MCP server, creates a session with a per-session token, and serves the HTTP + WebSocket host at `127.0.0.1`. Routes shim requests to the MCP server and to the omp session. |
 | Shim page | `omp-extension/public/shim.html`, `omp-extension/public/shim.ts` | Tern web view | Loads `public/shim.js`, reads the session manifest, creates the sandboxed app iframe, runs the ext-apps `AppBridge`, and bridges its `postMessage` traffic to the extension WebSocket. Shown as a visible error banner if the manifest or WebSocket fails. |
-| Tern plugin | `tern-plugin/plugin.toml`, `tern-plugin/window.luau` | Tern (Luau) | Queries the extension's `/apps` endpoint, picks the newest ready session, anchors a Tern browser block to the omp pane that initiated the session (falling back to the focused or first agent pane), and exposes the `MCP Apps: Open`, `Open Beside`, and `Status` commands. |
+| Tern plugin | `tern-plugin/plugin.toml`, `tern-plugin/window.luau` | Tern (Luau) | Queries the extension's `/apps` endpoint, picks the newest ready session, opens at most one Tern browser block per session in the initiating window (`session.window`, else `session.owner`), focuses an existing block instead of duplicating it, and exposes the `MCP Apps: Open`, `Open Beside`, and `Status` commands. |
 | MCP server | external | — | Streamable HTTP MCP server that exposes a tool and the `ui://` resource referenced by the tool's `_meta.ui.resourceUri`. |
 
 The ext-apps `AppBridge` (from `@modelcontextprotocol/ext-apps`) is used on the shim side; the app iframe runs its own `App` class from the same package.
@@ -34,10 +34,10 @@ sequenceDiagram
     MCP-->>Ext: CallToolResult with _meta.ui.resourceUri
     Ext->>MCP: resources/read (ui://…)
     MCP-->>Ext: HTML resource + _meta.ui.csp
-    Ext->>Ext: create session (id, token, manifest, owner = TERN_PANE)
+    Ext->>Ext: create session (id, token, manifest, owner = TERN_PANE, window = TERN_WINDOW_KEY)
     Tern->>Ext: GET /apps
     Ext-->>Tern: sessions (newest ready session url)
-    Tern->>Omp: cx.browser:call open, owner = initiating pane
+    Tern->>Omp: cx.browser:call open, owner = initiating pane (deduped, in session.window's window)
     Tern->>View: open shim url (corner or beside)
     View->>Ext: GET /a/:id/?token=… (shim.html)
     View->>Ext: GET /a/:id/app.json?token=… (AppManifest)
@@ -59,7 +59,7 @@ There are two ways to place the UI inline in the agent's transcript; route (a) i
 
 ### (a) Tern browser block (implemented)
 
-The Tern plugin calls `cx.browser:call({ op = "open", url = session.url, owner = owner, corner = "br", width = 960, height = 640 })` to float the shim URL in a picture-in-picture block anchored to the omp pane that initiated the session, or uses `how = "beside"` to dock the block next to that pane. The extension stamps each session's `owner` with the Tern pane id (`TERN_PANE`) of the omp process that created it; the plugin prefers `session.owner` when it is a pane of the session's host and a block in this window's tabs, else falls back to the focused agent pane, then the first agent pane of that host, then any pane of that host. The browser block is a web view: the shim page renders there, and the app iframe lives inside it.
+The Tern plugin calls `cx.browser:call({ op = "open", url = session.url, owner = owner, corner = "br", width = 960, height = 640 })` to float the shim URL in a picture-in-picture block anchored to the omp pane that initiated the session, or uses `how = "beside"` to dock the block next to that pane. The extension stamps each session at creation with `owner` = the Tern pane id (`TERN_PANE`) and `window` = the Tern window key (`TERN_WINDOW_KEY`, `""` for the first window; both omitted outside Tern). Auto-open runs only in the window that initiated the session (`session.window == cx.window_key()`, falling back to `session.owner` being a pane of the session's host in this window's tabs); with neither known the session is manual-only. Before opening, the plugin lists the window's browser blocks and focuses an existing block for `/a/<id>/` instead of creating another, with a per-session in-flight guard, so one session has at most one block per window. Owner selection is window-scoped: the plugin prefers `session.owner` when it is a pane of the session's host and a block in this window's tabs, else falls back to the focused agent pane, then the first agent pane of that host, then any pane of that host. The browser block is a web view: the shim page renders there, and the app iframe lives inside it; the extension keeps at most one active shim WebSocket per session (a newer connection closes earlier ones with code `4001`).
 
 ### (b) TSP `web` node inside omp's transcript (open experiment)
 

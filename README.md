@@ -2,7 +2,7 @@
 
 MCP Apps for **omp** (an extension hosting the app-bridge) and **Tern** (a plugin opening the app inline next to omp). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.4
+Version: 0.0.5
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
@@ -46,7 +46,7 @@ tern plugin install github.com/quantcompute/tern-mcp-apps-public/tern-plugin
 # or: tern plugin link <path-to-this-repo>/tern-plugin
 ```
 
-- A session that becomes ready (model tool call, or `/appbridge open …`) automatically opens in a browser block over the pane that initiated it (`owner`), falling back to the focused agent pane, focused for input.
+- A session that becomes ready (model tool call, or `/appbridge open …`) automatically opens in a browser block over the pane that initiated it (`owner`), only in the window that initiated it (`window` key from `TERN_WINDOW_KEY`, falling back to `owner` when `window` is absent), focused for input. Sessions without `window`/`owner` are manual-only; one session has at most one block per window (an existing block is focused instead of opening another), and the extension keeps one active shim WebSocket per session (newer connection closes older ones with `4001`).
 - Palette: `MCP Apps: Open`, `Open Beside`, `Pick…`, per-session `Open <title> (<id>)` rows, `Close…`, `Close All`, `Status`.
 
 ### Outside Tern (plain terminal)
@@ -79,6 +79,6 @@ Install the Tern plugin on **both** machines (window machine + each remote host,
 
 - `publicDir` for the shim resolves to `omp-extension/public/` next to the bundled `index.js`; keep the folder together.
 - Tern plugin files stay together in one directory (`tern-plugin/`).
-- State and config: port `APPBRIDGE_PORT` (default 17337); `TERN_PANE` presence switches Tern auto-open vs. the inline link row; Tern `tern.kv` keys `base_url`, `auto_open`.
+- State and config: port `APPBRIDGE_PORT` (default 17337); `TERN_PANE` presence switches Tern auto-open vs. the inline link row; `TERN_PANE` / `TERN_WINDOW_KEY` stamp each session's `owner` / `window` for window-scoped auto-open; Tern `tern.kv` keys `base_url`, `auto_open`.
 
 See `docs/bridge-protocol.md` for the HTTP/WS contract and `docs/architecture.md` for the design.

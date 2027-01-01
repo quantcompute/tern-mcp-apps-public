@@ -15,10 +15,20 @@
 --   * auto:    poll `/apps`; a newly ready session opens over the pane that
 --              initiated it (`session.owner`, the omp pane's `TERN_PANE`),
 --              falling back to the focused/first agent pane of that host.
+--              Auto-open happens only in the Tern window that initiated the
+--              session: its omp process stamps `session.window` with the
+--              window key (`TERN_WINDOW_KEY`), or, without it, the session's
+--              `session.owner` must be the qualifying pane visible in this
+--              window. Other windows leave the session for manual open.
 --              `tern.kv` `auto_open = false` disables this.
 --   * picker:  `MCP Apps: Pick…` lists every ready session (`cx:pick`).
 --   * rows:    one palette row per ready session (`MCP Apps: Open <title> (id)`).
 --   * manual:  `MCP Apps: Open` / `MCP Apps: Open Beside` (newest ready).
+--
+-- One block per session per window: opening a session that already has a
+-- browser block for `/a/<id>/` focuses that block instead of opening another.
+-- Blocks of sessions that are no longer ready are closed when the ready set
+-- changes (or after several consecutive polls where no host answered).
 --
 -- Callback discipline: every fetch / browser / timer / pick / hosts:send
 -- callback receives a fresh `cx` that is valid only during that callback.
@@ -43,6 +53,17 @@ local seen: { [string]: boolean } = {}
 local baseline_done: { [number]: boolean } = {}
 local poll_tick: TimerHandle? = nil
 local poll_in_flight = false
+-- Session ids with an `open_session` call in flight (poll and command racing).
+local opening: { [string]: boolean } = {}
+-- Signature of the last ready set cleaned up; cleanup runs only on change.
+local last_ready_sig: string? = nil
+-- Consecutive polls where no host answered, and how many trigger a cleanup.
+-- `empty_cleaned` keeps the cleanup to once per outage instead of retrying
+-- browser ops on every later poll while no host answers.
+local empty_polls = 0
+local empty_cleaned = false
+local EMPTY_POLLS_TO_CLEAR = 3
+
 local function base_url(): string
 	local env = tern.getenv("APPBRIDGE_URL")
 	if env ~= nil and env ~= "" then
@@ -302,6 +323,48 @@ local function find_owner(cx: WindowCx, session: { [string]: any }): number?
 	return first_any
 end
 
+-- This window's key, as `tern … --window KEY` takes it (`""` for the first
+-- window). nil on an older Tern without `cx:window_key`.
+local function current_window_key(cx: WindowCx): string?
+	local ok, key = pcall(function()
+		return cx:window_key()
+	end)
+	if ok and type(key) == "string" then
+		return key
+	end
+	return nil
+end
+
+-- True only in the Tern window that initiated `session`: its omp process
+-- stamped `session.window` with the window key (`TERN_WINDOW_KEY`), or, when
+-- that is absent (older omp, or a Tern without `window_key()`),
+-- `session.owner` is the qualifying pane of the session's host visible here.
+-- Every other window leaves the session for manual open; a session with
+-- neither is manual-open only.
+local function auto_open_here(cx: WindowCx, session: { [string]: any }): boolean
+	if type(session.window) == "string" then
+		local key = current_window_key(cx)
+		if key ~= nil then
+			return key == session.window
+		end
+	end
+	local owner = session.owner
+	if owner ~= nil then
+		return find_owner(cx, session) == owner
+	end
+	return false
+end
+
+-- Focus a browser block; focus is best-effort and never fails an open.
+local function focus_block(cx: WindowCx, block: number)
+	local focused, focus_err = pcall(function()
+		cx.layout:focus(block)
+	end)
+	if not focused then
+		tern.log.warn("MCP Apps: focus block failed", tostring(focus_err))
+	end
+end
+
 local function sessions_of(value: any): { { [string]: any } }
 	local out: { { [string]: any } } = {}
 	if type(value) ~= "table" or type(value.sessions) ~= "table" then
@@ -371,58 +434,118 @@ local function host_tag(session: { [string]: any }): string
 	return tostring(session._host_name or "remote") .. " · "
 end
 
--- Open one session in a browser block (floating over the pane that initiated
--- the session — `session.owner`, the omp pane's `TERN_PANE` — falling back to
--- the focused/first agent pane of that host, or docked beside the focused pane
--- when `beside` is true) and focus the block so the page gets keyboard/pointer
--- without a click.
-local function open_session(cx: WindowCx, session: { [string]: any }, beside: boolean)
+-- Open one session in a browser block, at most one block per session per
+-- window: a block already showing `/a/<id>/` is focused instead of opening
+-- another. The block floats over the pane that initiated the session —
+-- `session.owner`, the omp pane's `TERN_PANE` — falling back to the
+-- focused/first agent pane of that host, or docks beside the focused pane when
+-- `beside` is true; the block is focused so the page gets keyboard/pointer
+-- without a click. `quiet` (auto-open) suppresses toasts; failures still log.
+-- `opening` folds a duplicate open that races an in-flight one into that open.
+local function open_session(cx: WindowCx, session: { [string]: any }, beside: boolean, quiet: boolean?)
+	local id: string = if type(session.id) == "string" then session.id else ""
+	if id ~= "" and opening[id] then
+		return
+	end
+	if id ~= "" then
+		opening[id] = true
+	end
+	local function finish()
+		if id ~= "" then
+			opening[id] = nil
+		end
+	end
 	local owner = find_owner(cx, session)
 	if session._host_id ~= nil and owner == nil then
 		tern.log.warn("MCP Apps: no pane of that host in this window", tostring(session._host_id), tostring(session.url))
-		cx:toast("error", "Could not open MCP App", "no pane of " .. tostring(session._host_name or "that host") .. " in this window")
+		finish()
+		if not quiet then
+			cx:toast("error", "Could not open MCP App", "no pane of " .. tostring(session._host_name or "that host") .. " in this window")
+		end
 		return
 	end
-	local op: { [string]: any } = { op = "open", url = session.url }
-	if owner ~= nil then
-		op.owner = owner
-	end
-	if beside then
-		op.how = "beside"
-	else
-		op.corner = "br"
-		op.width = DEFAULT_WIDTH
-		op.height = DEFAULT_HEIGHT
-	end
 	local title = title_of(session)
-	local asked = string.format("url=%s owner=%s beside=%s", tostring(session.url), tostring(owner), tostring(beside))
-	cx.browser:call(op):next(function(result: BrowserResult?, err: string?, bcx: WindowCx?)
+	local needle = "/a/" .. id .. "/"
+	cx.browser:call({ op = "blocks" }):next(function(result: BrowserResult?, err: string?, bcx: WindowCx?)
 		if bcx == nil then
 			tern.log.warn("MCP Apps: no window context in browser callback")
+			finish()
 			return
 		end
 		if err ~= nil or result == nil then
-			tern.log.warn("MCP Apps: browser open failed", asked, tostring(err))
-			bcx:toast("error", "Could not open MCP App", err or "no result")
+			tern.log.warn("MCP Apps: browser blocks failed", tostring(err))
+			finish()
+			if not quiet then
+				bcx:toast("error", "Could not open MCP App", err or "no result")
+			end
 			return
 		end
 		local failure = result.error
 		if failure ~= nil then
-			tern.log.warn("MCP Apps: browser open error", asked, tostring(failure.kind), tostring(failure.message))
-			bcx:toast("error", "Could not open MCP App", failure.message)
+			tern.log.warn("MCP Apps: browser blocks failed", tostring(failure.kind), tostring(failure.message))
+			finish()
+			if not quiet then
+				bcx:toast("error", "Could not open MCP App", failure.message)
+			end
 			return
 		end
 		local ok = result.ok
-		local block = if type(ok) == "table" then ok.block else nil
-		if type(block) == "number" then
-			local focused, focus_err = pcall(function()
-				bcx.layout:focus(block)
-			end)
-			if not focused then
-				tern.log.warn("MCP Apps: focus block failed", tostring(focus_err))
+		local blocks = if type(ok) == "table" and type(ok.blocks) == "table" then ok.blocks else nil
+		if blocks ~= nil and id ~= "" then
+			for _, block in blocks do
+				local url = block.url
+				if type(url) == "string" and string.find(url, needle, 1, true) ~= nil and type(block.block) == "number" then
+					focus_block(bcx, block.block)
+					finish()
+					if not quiet then
+						bcx:toast("info", "MCP App is already open", title)
+					end
+					return
+				end
 			end
 		end
-		bcx:toast("success", "Opened " .. title, session.url)
+		local op: { [string]: any } = { op = "open", url = session.url }
+		if owner ~= nil then
+			op.owner = owner
+		end
+		if beside then
+			op.how = "beside"
+		else
+			op.corner = "br"
+			op.width = DEFAULT_WIDTH
+			op.height = DEFAULT_HEIGHT
+		end
+		local asked = string.format("url=%s owner=%s beside=%s", tostring(session.url), tostring(owner), tostring(beside))
+		bcx.browser:call(op):next(function(open_result: BrowserResult?, open_err: string?, ocx: WindowCx?)
+			finish()
+			if ocx == nil then
+				tern.log.warn("MCP Apps: no window context in browser callback")
+				return
+			end
+			if open_err ~= nil or open_result == nil then
+				tern.log.warn("MCP Apps: browser open failed", asked, tostring(open_err))
+				if not quiet then
+					ocx:toast("error", "Could not open MCP App", open_err or "no result")
+				end
+				return
+			end
+			local open_failure = open_result.error
+			if open_failure ~= nil then
+				tern.log.warn("MCP Apps: browser open error", asked, tostring(open_failure.kind), tostring(open_failure.message))
+				if not quiet then
+					ocx:toast("error", "Could not open MCP App", open_failure.message)
+				end
+				return
+			end
+			local open_ok = open_result.ok
+			local block = if type(open_ok) == "table" then open_ok.block else nil
+			if type(block) == "number" then
+				focus_block(ocx, block)
+			end
+			if not quiet then
+				ocx:toast("success", "Opened " .. title, session.url)
+			end
+		end)
 	end)
 end
 
@@ -678,10 +801,54 @@ local function open_pick(cx: WindowCx, mode: "open" | "close")
 	end)
 end
 
+-- Stable signature of the ready set (sorted "<host_id>:<id>"; local sessions
+-- use host 0), so stale-block cleanup runs only when the set changes.
+local function ready_signature(ready_list: { { [string]: any } }): string
+	local parts: { string } = {}
+	for _, session in ready_list do
+		local host_key = if session._host_id ~= nil then tostring(session._host_id) else "0"
+		parts[#parts + 1] = host_key .. ":" .. tostring(session.id)
+	end
+	table.sort(parts)
+	return table.concat(parts, ",")
+end
+
+-- Close browser blocks showing app sessions that are no longer ready (closed
+-- by `/appbridge close`, `Close…`, or gone with a host restart).
+local function close_stale_blocks(cx: WindowCx, ready_list: { { [string]: any } })
+	local current_ready: { [string]: boolean } = {}
+	for _, session in ready_list do
+		current_ready[session.id] = true
+	end
+	cx.browser:call({ op = "blocks" }):next(function(result: BrowserResult?, err: string?, bcx: WindowCx?)
+		if bcx == nil or err ~= nil or result == nil or result.error ~= nil then
+			return
+		end
+		local ok = result.ok
+		local blocks = if type(ok) == "table" and type(ok.blocks) == "table" then ok.blocks else nil
+		if blocks == nil then
+			return
+		end
+		for _, block in blocks do
+			local url = block.url
+			if type(url) == "string" and type(block.block) == "number" then
+				local session_id = string.match(url, "/a/([0-9a-fA-F]+)/")
+				if session_id ~= nil and not current_ready[session_id] then
+					bcx.browser:call({ op = "close", block = block.block })
+				end
+			end
+		end
+	end)
+end
+
 -- Poll `/apps`; open the newest ready session that was not in the previous
--- snapshot. A source's first successful snapshot is only its baseline (so
--- sessions that already existed, or a host that just connected, are not opened).
--- Blocks of sessions that became closed (or vanished) are closed too.
+-- snapshot, only in the window that initiated it (`auto_open_here`: its
+-- `session.window` key, or `session.owner` when `window` is absent). A source's
+-- first successful snapshot is only its baseline (so sessions that already
+-- existed, or a host that just connected, are not opened). Blocks of sessions
+-- that became closed (or vanished) are closed when the ready set changes, or
+-- after a few consecutive empty polls (a dead extension/omp) — never on every
+-- poll.
 local function poll_once(cx: WindowCx)
 	if poll_in_flight then
 		return
@@ -689,38 +856,30 @@ local function poll_once(cx: WindowCx)
 	poll_in_flight = true
 	collect_hosts(cx, "/apps", function(entries, _reason, fcx)
 		poll_in_flight = false
-		if fcx == nil or #entries == 0 then
+		if fcx == nil then
 			return
 		end
+		if #entries == 0 then
+			empty_polls += 1
+			if empty_polls >= EMPTY_POLLS_TO_CLEAR and not empty_cleaned then
+				empty_polls = 0
+				empty_cleaned = true
+				last_ready_sig = ""
+				close_stale_blocks(fcx, {})
+			end
+			return
+		end
+		empty_polls = 0
+		empty_cleaned = false
 		local merged = merge_sessions(entries)
 		record_sessions(merged)
 		local ready_list = ready_of(merged)
 		register_session_rows(ready_list)
-		-- Close browser blocks showing app sessions that are no longer ready
-		-- (closed by `/appbridge close`, `Close…`, or gone with a host restart).
-		local current_ready: { [string]: boolean } = {}
-		for _, session in ready_list do
-			current_ready[session.id] = true
+		local signature = ready_signature(ready_list)
+		if signature ~= last_ready_sig then
+			last_ready_sig = signature
+			close_stale_blocks(fcx, ready_list)
 		end
-		fcx.browser:call({ op = "blocks" }):next(function(result: BrowserResult?, err: string?, bcx: WindowCx?)
-			if bcx == nil or err ~= nil or result == nil or result.error ~= nil then
-				return
-			end
-			local ok = result.ok
-			local blocks = if type(ok) == "table" and type(ok.blocks) == "table" then ok.blocks else nil
-			if blocks == nil then
-				return
-			end
-			for _, block in blocks do
-				local url = block.url
-				if type(url) == "string" and type(block.block) == "number" then
-					local session_id = string.match(url, "/a/([0-9a-fA-F]+)/")
-					if session_id ~= nil and not current_ready[session_id] then
-						bcx.browser:call({ op = "close", block = block.block })
-					end
-				end
-			end
-		end)
 		local fresh: { [string]: any }? = nil
 		for _, entry in entries do
 			local key: number = if entry.host_id ~= nil then entry.host_id else 0
@@ -740,7 +899,9 @@ local function poll_once(cx: WindowCx)
 			end
 		end
 		if fresh ~= nil and auto_open_enabled() then
-			open_session(fcx, fresh, false)
+			if auto_open_here(fcx, fresh) then
+				open_session(fcx, fresh, false, true)
+			end
 		end
 	end)
 end
