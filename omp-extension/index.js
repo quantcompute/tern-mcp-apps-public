@@ -26071,7 +26071,7 @@ var DEFAULT_FALLBACK_PORTS = [
   0
 ];
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.8";
+var BRIDGE_VERSION = "0.0.9";
 function ternPaneFromEnv() {
   const raw = (process.env.TERN_PANE ?? "").trim();
   return /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -27040,7 +27040,7 @@ class McpClientPoolImpl {
           [MCP_UI_EXTENSION_ID]: { mimeTypes: [CF] }
         }
       };
-      const client = new Client({ name: "omp-appbridge", version: "0.0.8" }, { capabilities });
+      const client = new Client({ name: "omp-appbridge", version: "0.0.9" }, { capabilities });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;
@@ -27126,6 +27126,7 @@ var CONTEXT_CUSTOM_TYPE = "appbridge-context";
 var TERN_SESSION_WIDTH = 960;
 var TERN_SESSION_HEIGHT = 640;
 var HOST_WIDGET_KEY = "appbridge";
+var HOST_WIDGET_PLACEMENT = "belowEditor";
 function deliverContext(pi, params) {
   let content = params.content;
   if (content === undefined && params.structuredContent !== undefined) {
@@ -27304,7 +27305,6 @@ function registerAppbridge(pi, deps) {
     });
   });
   let widgetSelectedId;
-  let widgetExpanded = false;
   const seenReadyIds = new Set;
   function readyFromSummaries(summaries) {
     return summaries.filter((summary) => summary.status === "ready").map((summary) => ({ id: summary.id, title: summary.title, url: summary.url }));
@@ -27334,49 +27334,25 @@ function registerAppbridge(pi, deps) {
     }
     if (ready.length === 0) {
       widgetSelectedId = undefined;
-      widgetExpanded = false;
     } else if (newestNewId !== undefined) {
       widgetSelectedId = newestNewId;
-      widgetExpanded = false;
     } else if (widgetSelectedId === undefined || !ready.some((link) => link.id === widgetSelectedId)) {
       widgetSelectedId = ready[ready.length - 1].id;
-      widgetExpanded = false;
     }
     const selectedIndex = ready.length ? Math.max(0, ready.findIndex((link) => link.id === widgetSelectedId)) : 0;
     return {
       status,
-      port: host?.port,
       error: hostError,
-      sessions: summaries.length,
       ready,
-      selectedIndex,
-      expanded: widgetExpanded
+      selectedIndex
     };
   }
   const actions = {
-    restart: () => {
-      restartHost(uiCtx?.cwd ?? process.cwd()).catch((error) => {
-        pi.logger.debug(`[appbridge] widget restart failed: ${errorMessage(error)}`);
-      });
-    },
-    close: () => {
-      stopHost().catch((error) => {
-        pi.logger.debug(`[appbridge] widget close failed: ${errorMessage(error)}`);
-      });
-    },
     select: (id) => {
       const ready = readyFromSummaries(host?.store.summary() ?? []);
       if (!ready.some((link) => link.id === id))
         return;
       widgetSelectedId = id;
-      widgetExpanded = false;
-      refreshWidget();
-    },
-    toggle: () => {
-      const ready = readyFromSummaries(host?.store.summary() ?? []);
-      if (ready.length === 0)
-        return;
-      widgetExpanded = !widgetExpanded;
       refreshWidget();
     }
   };
@@ -27386,9 +27362,13 @@ function registerAppbridge(pi, deps) {
       return;
     const state = buildWidgetState();
     try {
-      ctx.ui.setWidget(HOST_WIDGET_KEY, () => deps.renderWidget(state, actions), {
-        placement: "aboveEditor"
-      });
+      if (state.ready.length > 0 || state.status === "error") {
+        ctx.ui.setWidget(HOST_WIDGET_KEY, () => deps.renderWidget(state, actions), {
+          placement: HOST_WIDGET_PLACEMENT
+        });
+      } else {
+        ctx.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: HOST_WIDGET_PLACEMENT });
+      }
     } catch (error) {
       pi.logger.debug(`[appbridge] failed to update widget: ${errorMessage(error)}`);
     }
@@ -27501,7 +27481,7 @@ function registerAppbridge(pi, deps) {
     const current = uiCtx;
     if (current) {
       try {
-        current.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: "aboveEditor" });
+        current.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: HOST_WIDGET_PLACEMENT });
       } catch (error) {
         pi.logger.debug(`[appbridge] failed to clear widget: ${errorMessage(error)}`);
       }
@@ -27696,16 +27676,6 @@ import { jsxDEV as jsxDEV2 } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
 function escapeMdLabel(text) {
   return text.replace(/([\\\[\]])/g, "\\$1");
 }
-function statusLine(state) {
-  if (state.status === "running") {
-    return `MCP Apps \xB7 appbridge 127.0.0.1:${state.port ?? "?"} \xB7 ${state.ready.length} ready / ${state.sessions} sessions`;
-  }
-  if (state.status === "starting")
-    return "MCP Apps \xB7 appbridge starting\u2026";
-  if (state.status === "error")
-    return `MCP Apps \xB7 appbridge error: ${state.error ?? "failed to start"}`;
-  return "MCP Apps \xB7 appbridge stopped";
-}
 function tabItems(state) {
   const totals = new Map;
   for (const link of state.ready)
@@ -27719,71 +27689,29 @@ function tabItems(state) {
   });
 }
 function hostWidget(state, actions) {
-  const active = state.status === "running" || state.status === "starting";
   const selected = state.ready[state.selectedIndex] ?? state.ready[0];
+  if (!selected) {
+    if (state.status !== "error")
+      return;
+    return /* @__PURE__ */ jsxDEV2("text", {
+      text: `MCP Apps \xB7 appbridge error: ${state.error ?? "failed to start"} \u2014 /appbridge restart`
+    }, undefined, false, undefined, this);
+  }
   return /* @__PURE__ */ jsxDEV2("col", {
     onAction: (action, event) => {
-      if (action === "restart")
-        actions.restart();
-      else if (action === "close")
-        actions.close();
-      else if (action === "toggle")
-        actions.toggle();
-      else if (action === "select" && typeof event?.value === "string")
+      if (action === "select" && typeof event?.value === "string")
         actions.select(event.value);
     },
     children: [
-      /* @__PURE__ */ jsxDEV2("row", {
-        children: [
-          /* @__PURE__ */ jsxDEV2("text", {
-            text: statusLine(state)
-          }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsxDEV2("button", {
-            role: "omp.btn",
-            size: "sm",
-            text: active ? "Restart host" : "Start host",
-            actions: { click: "restart" }
-          }, "restart", false, undefined, this),
-          state.status === "running" && /* @__PURE__ */ jsxDEV2("button", {
-            role: "omp.btn",
-            size: "sm",
-            text: "Close host",
-            actions: { click: "close" }
-          }, "close", false, undefined, this)
-        ]
-      }, undefined, true, undefined, this),
-      selected ? /* @__PURE__ */ jsxDEV2("col", {
-        children: [
-          state.ready.length > 1 && /* @__PURE__ */ jsxDEV2("tabs", {
-            variant: "segmented",
-            items: tabItems(state),
-            active: selected.id,
-            actions: { click: "select" },
-            onSelect: (item) => actions.select(item)
-          }, "apps", false, undefined, this),
-          /* @__PURE__ */ jsxDEV2("row", {
-            align: "center",
-            gap: "sm",
-            children: [
-              /* @__PURE__ */ jsxDEV2("md", {
-                text: `[\u2197 ${escapeMdLabel(selected.title)}](${selected.url})`
-              }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsxDEV2("button", {
-                role: "omp.btn",
-                size: "sm",
-                text: state.expanded ? "Hide URL" : "URL",
-                actions: { click: "toggle" }
-              }, "details", false, undefined, this)
-            ]
-          }, undefined, true, undefined, this),
-          state.expanded && /* @__PURE__ */ jsxDEV2("text", {
-            text: selected.url,
-            wrap: "none",
-            truncate: "middle"
-          }, "url", false, undefined, this)
-        ]
-      }, "ready", true, undefined, this) : /* @__PURE__ */ jsxDEV2("text", {
-        text: "No ready MCP App \u2014 run an MCP UI tool or /appbridge open <server> <tool>"
+      state.ready.length > 1 && /* @__PURE__ */ jsxDEV2("tabs", {
+        variant: "segmented",
+        items: tabItems(state),
+        active: selected.id,
+        actions: { click: "select" },
+        onSelect: (item) => actions.select(item)
+      }, "apps", false, undefined, this),
+      /* @__PURE__ */ jsxDEV2("md", {
+        text: `[\u2197 ${escapeMdLabel(selected.title)}](${selected.url})`
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);

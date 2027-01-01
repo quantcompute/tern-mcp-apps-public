@@ -25139,7 +25139,7 @@ var APP_HTML = `<!doctype html>
 
   rpc("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "appbridge-demo-chart", version: "0.0.8" },
+    appInfo: { name: "appbridge-demo-chart", version: "0.0.9" },
     appCapabilities: {}
   }).then(function (init) {
     notify("ui/notifications/initialized", {});
@@ -25173,7 +25173,7 @@ function chartData(symbol) {
   };
 }
 function createServer() {
-  const server = new McpServer({ name: "appbridge-demo", version: "0.0.8" });
+  const server = new McpServer({ name: "appbridge-demo", version: "0.0.9" });
   G(server, "chart-ui", RESOURCE_URI, {
     title: "Appbridge Demo Chart",
     description: "Demo MCP App UI",
