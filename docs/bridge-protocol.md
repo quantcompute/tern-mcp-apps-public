@@ -47,7 +47,7 @@ Empty domain lists are omitted; invalid values containing whitespace, `;`, or ne
 
 - Port: when neither `options.port` nor a valid `APPBRIDGE_PORT` env is set, `AppBridgeHost.start()` tries `17337`–`17346` in order, then `0` (ephemeral), advancing to the next candidate when binding fails (Bun's "Failed to start server. Is port X in use?"); if every candidate fails the last error is rethrown. An explicit `options.port`/`APPBRIDGE_PORT` does **not** fall back unless `AppBridgeHostOptions.fallbackPorts` is supplied programmatically (tried in order after it). `0` alone picks an ephemeral port. `host.port`/`host.baseUrl` reflect the bound port.
 - Each app session gets a random 32-hex-character `token` and an 8-byte (`16`-hex-character) id. Every `/a/:id/*` and `/ws/:id` request must carry `?token=<token>`; otherwise `401`.
-- Host lifecycle and omp UI: hosting and the widget run in the main omp session only; subagent sessions (`ctx.agent.kind === "sub"`) do not start/host appbridge, discover tool metadata, or register/refresh the widget, and their `/appbridge` commands notify that appbridge is main-session only. The extension keeps a widget (`key: "appbridge"`, placement `"aboveEditor"`, re-set on every state change) showing host status/port/error, up to the 3 newest ready app links (clickable markdown link + raw URL, with `+N more ready`), and Restart host / Start host / Close host buttons tied to `restart()`/`close()` actions, with `/appbridge restart` / `/appbridge stop` hints. `/appbridge restart` stops the active host then starts a fresh host (notifying the new URL/port); `/appbridge stop` closes the host; `/appbridge status|list|open|close|close-all` inspect and manage sessions.
+- Host lifecycle and omp UI: hosting and the widget run in the main omp session only; subagent sessions (`ctx.agent.kind === "sub"`) do not start/host appbridge, discover tool metadata, or register/refresh the widget, and their `/appbridge` commands notify that appbridge is main-session only. The extension keeps a widget (`key: "appbridge"`, placement `"aboveEditor"`, re-set on every state change) showing host status/port/error, a segmented `<tabs>` carousel of ready apps when more than one exists (newest auto-selected; duplicate titles get `#1`/`#2` suffixes), the selected app's clickable markdown link with a `URL` / `Hide URL` toggle expanding the raw URL, and Restart host / Start host / Close host buttons tied to `restart()`/`close()` actions. `/appbridge restart` stops the active host then starts a fresh host (notifying the new URL/port); `/appbridge stop` closes the host; `/appbridge status|list|open|close|close-all` inspect and manage sessions.
 - Ready sessions always post a transcript link row (`postSessionLink`, `customType: "appbridge-link"`, `excludeFromContext: true`, clickable markdown link) from tool handling and `/appbridge open <server> <tool>`, regardless of whether omp runs inside Tern. `/appbridge open <session-id>` keeps the optional Tern CLI open when `TERN_PANE` is set (`tern browser` + `tern focus` anchored to the session's `owner` or `TERN_PANE`), else posts the link row and prints the URL; if Tern is unreachable it falls back to the URL text. Worst case (plain terminal, no Tern availability) the widget and transcript row give the URL to open manually.
 - A newer WebSocket for the same session takes over: earlier sockets are closed with code `4001` ("session reopened in another window"). Each session has one active shim WebSocket.
 
@@ -55,7 +55,7 @@ Empty domain lists are omitted; invalid values containing whitespace, `;`, or ne
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.7", sessions: number }` |
+| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.8", sessions: number }` |
 | GET | `/apps` | `{ sessions: AppSessionSummary[] }` |
 | GET | `/a/:id/?token=…` | `200 text/html` — `public/shim.html` |
 | GET | `/a/:id/app.json?token=…` | `200 application/json` — `AppManifest` |
@@ -193,7 +193,7 @@ Closing a session (`/appbridge close`, `close-all`, `POST /a/:id/close`, or the 
 ```ts
 const bridge = new AppBridge(
   null, // no embedded MCP client: every MCP call is forwarded over the WS to the extension
-  { name: "omp-appbridge", version: "0.0.7" },
+  { name: "omp-appbridge", version: "0.0.8" },
   {
     openLinks: {},
     serverTools: {},

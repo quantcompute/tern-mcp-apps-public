@@ -2,7 +2,7 @@
 
 MCP Apps for **omp**: the extension is the MCP Apps host (one host per main omp process, with a capability handshake, tool metadata discovery, tool hooks, CSP/permissions, display modes, a widget above the composer, and a transcript link row). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.7
+Version: 0.0.8
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
@@ -36,7 +36,7 @@ Then in an omp session:
 /appbridge open appbridge-demo show_chart {"symbol":"NVDA"}
 ```
 
-The extension is the host: each main omp process runs its own app-bridge host and binds `127.0.0.1:17337`, falling back to `17338`–`17346` then an ephemeral port when busy; an explicit `APPBRIDGE_PORT` pins one port with no fallback unless `fallbackPorts` is passed programmatically. Hosting and the widget run in the main omp session only (subagent sessions skip them; their `/appbridge` commands notify that appbridge is main-session only). A tool call to `show_chart` (by you or the model, `mcp__appbridge_demo_show_chart`) opens a session; every ready session posts a clickable transcript link row and appears in the widget above the composer, which shows host status/port, the newest ready links (clickable markdown + raw URL), and Restart host / Close host (Start host when stopped) buttons. Open a link in any browser: the shim and AppBridge work in a normal browser tab.
+The extension is the host: each main omp process runs its own app-bridge host and binds `127.0.0.1:17337`, falling back to `17338`–`17346` then an ephemeral port when busy; an explicit `APPBRIDGE_PORT` pins one port with no fallback unless `fallbackPorts` is passed programmatically. Hosting and the widget run in the main omp session only (subagent sessions skip them; their `/appbridge` commands notify that appbridge is main-session only). A tool call to `show_chart` (by you or the model, `mcp__appbridge_demo_show_chart`) opens a session; every ready session posts a clickable transcript link row and appears in the widget above the composer, which shows host status/port, a segmented `<tabs>` carousel when more than one ready app exists (newest auto-selected; duplicate titles numbered), the selected app's link with a `URL` / `Hide URL` toggle showing the raw URL, and Restart host / Close host (Start host when stopped) buttons. Open a link in any browser: the shim and AppBridge work in a normal browser tab.
 
 ### MCP Apps host behavior
 
@@ -66,7 +66,7 @@ When omp runs in a Tern pane (`TERN_PANE` set), `/appbridge open <session-id>` c
 
 - `publicDir` for the shim resolves to `omp-extension/public/` next to the bundled `index.js`; keep the folder together.
 - State and config: port `APPBRIDGE_PORT` pins one port (default tries 17337–17346 then ephemeral); `TERN_PANE` only selects the optional Tern CLI block for `/appbridge open <session-id>` (the transcript link row is posted regardless) and stamps each session's `owner` for pane-anchored opening.
-- Host UI: widget key `appbridge` (placement `aboveEditor`) with status/port, newest ready links (markdown + raw URL), Restart host / Close host (Start host when stopped); `/appbridge restart` restarts the host, `/appbridge stop` closes it; subagent sessions skip hosting/widget.
+- Host UI: widget key `appbridge` (placement `aboveEditor`) with status/port, a segmented `<tabs>` carousel when more than one ready app exists (newest auto-selected; duplicate titles numbered), the selected app's link plus a `URL` / `Hide URL` toggle showing the raw URL, Restart host / Close host (Start host when stopped); `/appbridge restart` restarts the host, `/appbridge stop` closes it; subagent sessions skip hosting/widget.
 - Tool discovery, CSP/permissions, display modes, and session state are described in `docs/`.
 
 See `docs/bridge-protocol.md` for the HTTP/WS contract and `docs/architecture.md` for the design.
