@@ -1513,6 +1513,51 @@ var require_src = __commonJS(function(exports) {
   };
 });
 
+// omp-extension/src/links.ts
+var LINK_MESSAGE_TYPE = "appbridge-link";
+function linkMessageContent(summary) {
+  const title = summary.title.trim().length > 0 ? summary.title.trim() : "MCP App";
+  return `MCP App ready: ${title} (${summary.id}) \u2014 ${summary.url}`;
+}
+function parseLinkContent(content) {
+  const text = typeof content === "string" ? content : content == null ? "" : String(content);
+  const match = /(https?:\/\/\S+)/.exec(text);
+  if (!match)
+    return null;
+  const rawLabel = text.slice(0, match.index).replace(/[\s\u2014:,-]+$/, "").trim();
+  return { label: rawLabel.length > 0 ? rawLabel : "MCP App", url: match[0] };
+}
+function escapeLinkLabel(text) {
+  return text.replace(/([\\\[\]])/g, "\\$1");
+}
+function linkMarkdown(content) {
+  const parsed = parseLinkContent(content);
+  if (!parsed)
+    return;
+  return `[\u2197 ${escapeLinkLabel(parsed.label)}](${parsed.url})`;
+}
+function postSessionLink(pi, summary) {
+  pi.sendMessage({
+    customType: LINK_MESSAGE_TYPE,
+    content: linkMessageContent(summary),
+    display: true,
+    excludeFromContext: true
+  }, {});
+}
+
+// omp-extension/src/link-renderer.tsx
+import { jsxDEV } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
+function registerLinkRowRenderer(pi) {
+  pi.registerMessageRenderer(LINK_MESSAGE_TYPE, (message) => {
+    const text = linkMarkdown(message?.content);
+    if (text === undefined)
+      return;
+    return /* @__PURE__ */ jsxDEV("md", {
+      text
+    }, undefined, false, undefined, this);
+  });
+}
+
 // omp-extension/src/host.ts
 import { existsSync } from "fs";
 import { readFile } from "fs/promises";
@@ -25777,6 +25822,7 @@ var x = object({ method: literal("ui/update-model-context"), params: object({ co
 var d = object({ method: literal("ui/initialize"), params: object({ appInfo: ImplementationSchema.describe("App identification (name and version)."), appCapabilities: t.describe("Features and capabilities this app provides."), protocolVersion: string2().describe("Protocol version this app supports.") }) });
 var h = object({ protocolVersion: string2().describe('Negotiated protocol version string (e.g., "2025-11-21").'), hostInfo: ImplementationSchema.describe("Host application identification and version."), hostCapabilities: s.describe("Features and capabilities provided by the host."), hostContext: v.describe("Rich context about the host environment.") }).passthrough();
 var p = "ui/resourceUri";
+var CF = "text/html;profile=mcp-app";
 function xF(G) {
   let W = G._meta?.ui?.resourceUri;
   if (W === undefined)
@@ -25787,10 +25833,40 @@ function xF(G) {
     throw Error(`Invalid UI resource URI: ${JSON.stringify(W)}`);
   return;
 }
+function hF(G) {
+  return z.safeParse(G).success;
+}
+function pF(G, Q) {
+  let W = G?.availableDisplayModes;
+  return Array.isArray(W) ? W.filter(hF) : Q?.availableDisplayModes;
+}
+function hG(G, Q) {
+  let W = G?.preferredDisplayMode;
+  if (!W || !Q.includes(W))
+    return;
+  let X = pF(G);
+  return !X || X.includes(W) ? W : undefined;
+}
 
 // omp-extension/src/types.ts
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// omp-extension/src/apps-meta.ts
+var MCP_UI_EXTENSION_ID = "io.modelcontextprotocol/ui";
+function toolUiResourceUri(tool) {
+  return xF(tool);
+}
+function toolVisibility(tool) {
+  const ui = isRecord(tool._meta) && isRecord(tool._meta.ui) ? tool._meta.ui : undefined;
+  const raw = ui?.visibility;
+  if (!Array.isArray(raw))
+    return { model: true, app: true };
+  const declared = raw.filter((entry) => entry === "model" || entry === "app");
+  if (declared.length === 0)
+    return { model: true, app: true };
+  return { model: declared.includes("model"), app: declared.includes("app") };
 }
 
 // omp-extension/src/csp.ts
@@ -25809,10 +25885,20 @@ function parseCsp(value) {
   }
   return Object.keys(csp).length > 0 ? csp : undefined;
 }
+function parsePermissions(value) {
+  if (!isRecord(value))
+    return;
+  const permissions = {};
+  for (const key of ["camera", "microphone", "geolocation", "clipboardWrite"]) {
+    if (value[key])
+      permissions[key] = {};
+  }
+  return Object.keys(permissions).length > 0 ? permissions : undefined;
+}
 function cleanDomains(domains) {
   if (!Array.isArray(domains))
     return [];
-  return domains.filter((domain) => typeof domain === "string").map((domain) => domain.trim()).filter((domain) => domain.length > 0);
+  return domains.filter((domain) => typeof domain === "string").map((domain) => domain.trim()).filter((domain) => domain.length > 0 && !/[;\r\n\s]/.test(domain));
 }
 function buildAppCsp(csp) {
   const resources = cleanDomains(csp?.resourceDomains);
@@ -25822,17 +25908,16 @@ function buildAppCsp(csp) {
   const withResources = (...base) => [...base, ...resources].join(" ");
   const directives = [
     "default-src 'none'",
-    `script-src ${withResources("'unsafe-inline'")}`,
-    `style-src ${withResources("'unsafe-inline'")}`,
-    `img-src ${withResources("data:")}`,
-    `font-src ${withResources("data:")}`,
-    `media-src ${withResources("data:")}`
+    `script-src ${withResources("'self'", "'unsafe-inline'")}`,
+    `style-src ${withResources("'self'", "'unsafe-inline'")}`,
+    `img-src ${withResources("'self'", "data:")}`,
+    `font-src ${withResources("'self'")}`,
+    `media-src ${withResources("'self'", "data:")}`,
+    connect.length > 0 ? `connect-src ${["'self'", ...connect].join(" ")}` : "connect-src 'none'",
+    frames.length > 0 ? `frame-src ${frames.join(" ")}` : "frame-src 'none'",
+    "object-src 'none'",
+    baseUris.length > 0 ? `base-uri ${baseUris.join(" ")}` : "base-uri 'self'"
   ];
-  if (connect.length > 0) {
-    directives.push(`connect-src ${connect.join(" ")}`);
-  }
-  directives.push(frames.length > 0 ? `frame-src ${frames.join(" ")}` : "frame-src 'none'");
-  directives.push(baseUris.length > 0 ? `base-uri ${baseUris.join(" ")}` : "base-uri 'none'");
   return directives.join("; ");
 }
 
@@ -25883,6 +25968,16 @@ class SessionStore {
     };
     if (input.csp)
       session.csp = input.csp;
+    if (input.permissions)
+      session.permissions = input.permissions;
+    if (input.prefersBorder !== undefined)
+      session.prefersBorder = input.prefersBorder;
+    if (input.viewDisplayModes)
+      session.viewDisplayModes = [...input.viewDisplayModes];
+    if (input.preferredDisplayMode)
+      session.preferredDisplayMode = input.preferredDisplayMode;
+    if (input.resourceMeta)
+      session.resourceMeta = input.resourceMeta;
     if (input.owner !== undefined)
       session.owner = input.owner;
     this.sessions.set(id, session);
@@ -25931,13 +26026,22 @@ class SessionStore {
       toolInput: session.toolInput,
       toolResult: session.toolResult,
       hostContext: {
-        theme: session.hostContext.theme,
-        displayMode: session.hostContext.displayMode,
+        ...session.hostContext,
         availableDisplayModes: [...session.hostContext.availableDisplayModes]
       }
     };
     if (session.csp)
       manifest.csp = session.csp;
+    if (session.permissions)
+      manifest.permissions = session.permissions;
+    if (session.prefersBorder !== undefined)
+      manifest.prefersBorder = session.prefersBorder;
+    if (session.viewDisplayModes)
+      manifest.viewDisplayModes = [...session.viewDisplayModes];
+    if (session.preferredDisplayMode)
+      manifest.preferredDisplayMode = session.preferredDisplayMode;
+    if (session.resourceMeta)
+      manifest.resourceMeta = session.resourceMeta;
     return manifest;
   }
   setPendingModelContext(session, pending) {
@@ -25962,8 +26066,12 @@ class SessionStore {
 
 // omp-extension/src/host.ts
 var DEFAULT_PORT = 17337;
+var DEFAULT_FALLBACK_PORTS = [
+  ...Array.from({ length: 10 }, (_, index) => DEFAULT_PORT + index),
+  0
+];
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.6";
+var BRIDGE_VERSION = "0.0.7";
 function ternPaneFromEnv() {
   const raw = (process.env.TERN_PANE ?? "").trim();
   return /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -25997,8 +26105,21 @@ function jsonResponse(body, status = 200) {
 function unauthorizedResponse() {
   return jsonResponse({ error: "unauthorized" }, 401);
 }
-function readToolResourceUri(tool) {
-  return xF(tool);
+var HOST_DISPLAY_MODES = ["inline", "fullscreen"];
+function resolveHostDisplayModes(requested) {
+  if (!requested)
+    return [...HOST_DISPLAY_MODES];
+  const modes = [];
+  for (const mode of requested) {
+    if ((mode === "inline" || mode === "fullscreen") && !modes.includes(mode))
+      modes.push(mode);
+  }
+  return modes.length > 0 ? modes : [...HOST_DISPLAY_MODES];
+}
+function extractUiMeta(meta) {
+  if (!isRecord(meta) || !isRecord(meta.ui))
+    return;
+  return meta.ui;
 }
 function toolResultFromEvent(event) {
   const rawContent = event.content;
@@ -26034,23 +26155,24 @@ class AppBridgeHost {
     this.store = new SessionStore((id, token) => `${this.baseUrl}/a/${id}/?token=${token}`);
   }
   get port() {
-    return this._port ?? this.resolvePort();
+    return this._port ?? this.resolveCandidatePorts()[0] ?? DEFAULT_PORT;
   }
   get baseUrl() {
     if (this._baseUrl)
       return this._baseUrl;
     return `http://127.0.0.1:${this.port}`;
   }
-  resolvePort() {
+  resolveCandidatePorts() {
+    const fallback = this.options.fallbackPorts ? [...this.options.fallbackPorts] : [];
     if (this.options.port !== undefined)
-      return this.options.port;
+      return [this.options.port, ...fallback];
     const raw = process.env.APPBRIDGE_PORT;
     if (raw !== undefined && raw.trim().length > 0) {
       const parsed = Number.parseInt(raw, 10);
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535)
-        return parsed;
+        return [parsed, ...fallback];
     }
-    return DEFAULT_PORT;
+    return [...DEFAULT_FALLBACK_PORTS];
   }
   async start() {
     if (this.server)
@@ -26067,22 +26189,31 @@ class AppBridgeHost {
     }
   }
   async startInternal() {
-    const port = this.resolvePort();
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port,
-      fetch: (request, srv) => this.handleFetch(request, srv),
-      websocket: {
-        open: (ws) => this.handleWsOpen(ws),
-        message: (ws, message) => {
-          this.handleWsMessage(ws, message);
-        },
-        close: (ws) => this.handleWsClose(ws)
+    const candidates = this.resolveCandidatePorts();
+    let lastError;
+    for (const port of candidates) {
+      try {
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port,
+          fetch: (request, srv) => this.handleFetch(request, srv),
+          websocket: {
+            open: (ws) => this.handleWsOpen(ws),
+            message: (ws, message) => {
+              this.handleWsMessage(ws, message);
+            },
+            close: (ws) => this.handleWsClose(ws)
+          }
+        });
+        this.server = server;
+        this._port = server.port ?? port;
+        this._baseUrl = `http://127.0.0.1:${this._port}`;
+        return;
+      } catch (error) {
+        lastError = error;
       }
-    });
-    this.server = server;
-    this._port = server.port ?? port;
-    this._baseUrl = `http://127.0.0.1:${this._port}`;
+    }
+    throw lastError;
   }
   async stop() {
     const server = this.server;
@@ -26222,34 +26353,91 @@ class AppBridgeHost {
     const tool = tools.find((candidate) => candidate.name === options.tool);
     if (!tool)
       throw new Error(`MCP tool not found on server "${options.server}": ${options.tool}`);
-    const resourceUri = readToolResourceUri(tool);
+    const resourceUri = toolUiResourceUri(tool);
     if (!resourceUri) {
       throw new Error(`MCP tool "${options.tool}" on server "${options.server}" has no UI resource (_meta.ui.resourceUri)`);
+    }
+    if (!resourceUri.startsWith("ui://")) {
+      throw new Error(`MCP tool "${options.tool}" on server "${options.server}" declares a non-ui:// UI resource: ${resourceUri}`);
     }
     const toolResult = options.existingResult !== undefined && options.existingResult !== null ? options.existingResult : await this.mcp.callTool(options.server, options.tool, args);
     const resource = await this.mcp.readResource(options.server, resourceUri);
     const contents = Array.isArray(resource.contents) ? resource.contents : [];
-    const first = contents[0];
-    if (!first)
+    const content = contents.find((candidate) => candidate.uri === resourceUri) ?? contents[0];
+    if (!content)
       throw new Error(`UI resource "${resourceUri}" returned no contents`);
-    if (typeof first.text !== "string") {
-      throw new Error(`UI resource "${resourceUri}" did not return text HTML`);
+    if (content.mimeType !== CF) {
+      throw new Error(`Unsupported MIME type for UI resource "${resourceUri}": ${content.mimeType ?? "(none)"} (expected ${CF})`);
     }
-    const uiMeta = isRecord(first._meta) && isRecord(first._meta.ui) ? first._meta.ui : undefined;
+    let html;
+    if (typeof content.text === "string") {
+      html = content.text;
+    } else if (typeof content.blob === "string") {
+      html = Buffer.from(content.blob, "base64").toString("utf8");
+    } else {
+      throw new Error(`UI resource "${resourceUri}" returned neither text nor blob content`);
+    }
+    const contentUi = extractUiMeta(content._meta) ?? extractUiMeta(content.meta);
+    let listingUi;
+    try {
+      const listing = await this.mcp.listResources(options.server);
+      const entries = Array.isArray(listing.resources) ? listing.resources : [];
+      const entry = entries.find((candidate) => candidate.uri === resourceUri);
+      listingUi = entry ? extractUiMeta(entry._meta) ?? extractUiMeta(entry.meta) : undefined;
+    } catch (error) {
+      this.log("debug", `listResources failed for ${options.server}`, error);
+    }
+    const uiMeta = contentUi || listingUi ? { ...listingUi ?? {}, ...contentUi ?? {} } : undefined;
     const csp = parseCsp(uiMeta?.csp);
+    const permissions = parsePermissions(uiMeta?.permissions);
+    const prefersBorder = typeof uiMeta?.prefersBorder === "boolean" ? uiMeta.prefersBorder : undefined;
+    const domain = typeof uiMeta?.domain === "string" && uiMeta.domain.trim().length > 0 ? uiMeta.domain.trim() : undefined;
+    const resourceMeta = uiMeta ? {
+      ...csp ? { csp } : {},
+      ...permissions ? { permissions } : {},
+      ...prefersBorder !== undefined ? { prefersBorder } : {},
+      ...domain ? { domain } : {},
+      ...Array.isArray(uiMeta.availableDisplayModes) ? { availableDisplayModes: uiMeta.availableDisplayModes } : {},
+      ...typeof uiMeta.preferredDisplayMode === "string" ? { preferredDisplayMode: uiMeta.preferredDisplayMode } : {}
+    } : undefined;
+    const viewDisplayModes = pF(resourceMeta);
+    const hostModes = resolveHostDisplayModes(this.options.hostContext?.availableDisplayModes);
+    const preferredDisplayMode = hG(resourceMeta, hostModes);
+    const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
+    const optionContext = this.options.hostContext;
+    const optionMode = optionContext?.displayMode;
+    const displayMode = optionMode && hostModes.includes(optionMode) ? optionMode : preferredDisplayMode ?? viewDisplayModes?.find((mode) => hostModes.includes(mode)) ?? hostModes[0] ?? "inline";
     const title = typeof tool.title === "string" && tool.title.trim().length > 0 ? tool.title : options.tool;
     const hostContext = {
-      theme: this.options.hostContext?.theme ?? "light",
-      displayMode: this.options.hostContext?.displayMode ?? "inline",
-      availableDisplayModes: this.options.hostContext?.availableDisplayModes ? [...this.options.hostContext.availableDisplayModes] : ["inline", "fullscreen"]
+      theme: optionContext?.theme ?? "light",
+      displayMode,
+      availableDisplayModes: hostModes,
+      toolInfo: {
+        tool: {
+          name: tool.name,
+          ...typeof tool.title === "string" ? { title: tool.title } : {},
+          ...typeof tool.description === "string" ? { description: tool.description } : {},
+          inputSchema: isRecord(tool.inputSchema) ? tool.inputSchema : { type: "object" }
+        }
+      },
+      containerDimensions: optionContext?.containerDimensions ?? { width: 960, height: 640 },
+      platform: optionContext?.platform ?? (process.platform === "darwin" || process.platform === "win32" || process.platform === "linux" ? "desktop" : "web"),
+      locale: optionContext?.locale ?? resolvedOptions.locale,
+      timeZone: optionContext?.timeZone ?? resolvedOptions.timeZone,
+      userAgent: optionContext?.userAgent ?? `${BRIDGE_NAME}/${BRIDGE_VERSION}`
     };
     const session = this.store.create({
       server: options.server,
       tool: options.tool,
       resourceUri,
       title,
-      html: first.text,
+      html,
       ...csp ? { csp } : {},
+      ...permissions ? { permissions } : {},
+      ...prefersBorder !== undefined ? { prefersBorder } : {},
+      ...viewDisplayModes ? { viewDisplayModes } : {},
+      ...preferredDisplayMode ? { preferredDisplayMode } : {},
+      ...resourceMeta ? { resourceMeta } : {},
       toolInput: args,
       toolResult,
       hostContext,
@@ -26289,8 +26477,56 @@ class AppBridgeHost {
     }
     return [...names];
   }
+  async listServerTools(server) {
+    return await this.mcp.listTools(server);
+  }
+  serverNames() {
+    return this.knownServerNames();
+  }
+  invalidateToolCache(server) {
+    this.mcp.invalidateTools?.(server);
+  }
   async handleToolResult(event, _ctx) {
     try {
+      const resolved = this.options.resolveMcpTool?.(event);
+      if (resolved) {
+        let tools;
+        try {
+          tools = await this.mcp.listTools(resolved.server);
+        } catch (error) {
+          this.log("debug", `listTools failed for ${resolved.server}`, error);
+          return null;
+        }
+        let tool = tools.find((candidate) => candidate.name === resolved.tool);
+        if (!tool) {
+          this.mcp.invalidateTools?.(resolved.server);
+          try {
+            tools = await this.mcp.listTools(resolved.server);
+          } catch (error) {
+            this.log("debug", `listTools refresh failed for ${resolved.server}`, error);
+            return null;
+          }
+          tool = tools.find((candidate) => candidate.name === resolved.tool);
+        }
+        if (!tool) {
+          this.log("debug", `resolved MCP tool not found: ${resolved.server}/${resolved.tool}`);
+          return null;
+        }
+        if (!toolUiResourceUri(tool)) {
+          this.log("debug", `resolved MCP tool has no UI resource: ${resolved.server}/${resolved.tool}`);
+          return null;
+        }
+        const summary = await this.openApp({
+          server: resolved.server,
+          tool: tool.name,
+          args: event.input ?? {},
+          existingResult: toolResultFromEvent(event)
+        });
+        const session = this.store.getById(summary.id);
+        if (session)
+          this.options.onSession?.(session);
+        return summary;
+      }
       const toolName = typeof event.toolName === "string" ? event.toolName : "";
       if (!toolName.startsWith("mcp__"))
         return null;
@@ -26312,7 +26548,7 @@ class AppBridgeHost {
         for (const tool of tools) {
           if (toolName !== `${prefix}${tool.name}`)
             continue;
-          const resourceUri = readToolResourceUri(tool);
+          const resourceUri = toolUiResourceUri(tool);
           if (!resourceUri)
             continue;
           const summary = await this.openApp({
@@ -26420,6 +26656,11 @@ class AppBridgeHost {
         if (typeof name !== "string" || name.trim().length === 0) {
           throw new RpcError(-32000, "mcp/toolsCall requires a non-empty name");
         }
+        const tools = await this.mcp.listTools(session.server);
+        const tool = tools.find((candidate) => candidate.name === name);
+        if (!tool || !toolVisibility(tool).app) {
+          throw new RpcError(-32000, `Tool not available to the app: ${name}`);
+        }
         const args = isRecord(p.arguments) ? p.arguments : undefined;
         return await this.mcp.callTool(session.server, name, args);
       }
@@ -26439,6 +26680,15 @@ class AppBridgeHost {
         if (typeof url !== "string" || url.trim().length === 0) {
           throw new RpcError(-32000, "host/openLink requires url");
         }
+        let parsed;
+        try {
+          parsed = new URL(url);
+        } catch {
+          throw new RpcError(-32000, "Invalid URL");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "mailto:") {
+          throw new RpcError(-32000, "Invalid URL");
+        }
         await this.options.onOpenLink?.(url, session);
         return {};
       }
@@ -26450,10 +26700,11 @@ class AppBridgeHost {
             texts.push(block.text);
           }
         }
-        const text = texts.join(`
-`);
-        if (text.length > 0)
-          this.options.onMessage?.(text, session);
+        if (texts.length === 0) {
+          throw new RpcError(-32000, "Only text messages are supported");
+        }
+        this.options.onMessage?.(texts.join(`
+`), session);
         return {};
       }
       case "host/updateModelContext": {
@@ -26468,12 +26719,14 @@ class AppBridgeHost {
       }
       case "host/requestDisplayMode": {
         const requested = p.mode;
-        const valid = requested === "inline" || requested === "fullscreen" ? requested : undefined;
+        const hostModes = session.hostContext.availableDisplayModes;
+        const viewModes = session.viewDisplayModes;
+        const allowed = (candidate) => typeof candidate === "string" && hostModes.includes(candidate) && (viewModes === undefined || viewModes.includes(candidate));
         let mode = session.hostContext.displayMode;
-        if (valid) {
-          mode = valid;
-          const decided = this.options.onRequestDisplayMode?.(valid, session);
-          if (decided === "inline" || decided === "fullscreen")
+        if (allowed(requested)) {
+          mode = requested;
+          const decided = this.options.onRequestDisplayMode?.(requested, session);
+          if (decided && allowed(decided))
             mode = decided;
           session.hostContext.displayMode = mode;
         }
@@ -26753,6 +27006,15 @@ class McpClientPoolImpl {
   listServers() {
     return [...this.configs.keys()];
   }
+  invalidateTools(server) {
+    if (server === undefined) {
+      this.toolsCache.clear();
+      this.toolsFailure.clear();
+      return;
+    }
+    this.toolsCache.delete(server);
+    this.toolsFailure.delete(server);
+  }
   async getClient(server) {
     const existing = this.clients.get(server);
     if (existing)
@@ -26773,7 +27035,12 @@ class McpClientPoolImpl {
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
         fetch: (input, init) => this.fetchWithResolvedHeaders(config, cache, input, init)
       });
-      const client = new Client({ name: "omp-appbridge", version: "0.0.6" });
+      const capabilities = {
+        extensions: {
+          [MCP_UI_EXTENSION_ID]: { mimeTypes: [CF] }
+        }
+      };
+      const client = new Client({ name: "omp-appbridge", version: "0.0.7" }, { capabilities });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;
@@ -26854,55 +27121,11 @@ class McpClientPoolImpl {
   }
 }
 
-// omp-extension/src/links.ts
-var LINK_MESSAGE_TYPE = "appbridge-link";
-function linkMessageContent(summary) {
-  const title = summary.title.trim().length > 0 ? summary.title.trim() : "MCP App";
-  return `MCP App ready: ${title} (${summary.id}) \u2014 ${summary.url}`;
-}
-function parseLinkContent(content) {
-  const text = typeof content === "string" ? content : content == null ? "" : String(content);
-  const match = /(https?:\/\/\S+)/.exec(text);
-  if (!match)
-    return null;
-  const rawLabel = text.slice(0, match.index).replace(/[\s\u2014:,-]+$/, "").trim();
-  return { label: rawLabel.length > 0 ? rawLabel : "MCP App", url: match[0] };
-}
-function escapeLinkLabel(text) {
-  return text.replace(/([\\\[\]])/g, "\\$1");
-}
-function linkMarkdown(content) {
-  const parsed = parseLinkContent(content);
-  if (!parsed)
-    return;
-  return `[\u2197 ${escapeLinkLabel(parsed.label)}](${parsed.url})`;
-}
-function postSessionLink(pi, summary) {
-  pi.sendMessage({
-    customType: LINK_MESSAGE_TYPE,
-    content: linkMessageContent(summary),
-    display: true,
-    excludeFromContext: true
-  }, {});
-}
-
-// omp-extension/src/link-renderer.tsx
-import { jsxDEV } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
-function registerLinkRowRenderer(pi) {
-  pi.registerMessageRenderer(LINK_MESSAGE_TYPE, (message) => {
-    const text = linkMarkdown(message?.content);
-    if (text === undefined)
-      return;
-    return /* @__PURE__ */ jsxDEV("md", {
-      text
-    }, undefined, false, undefined, this);
-  });
-}
-
-// omp-extension/src/index.ts
+// omp-extension/src/extension.ts
 var CONTEXT_CUSTOM_TYPE = "appbridge-context";
 var TERN_SESSION_WIDTH = 960;
 var TERN_SESSION_HEIGHT = 640;
+var HOST_WIDGET_KEY = "appbridge";
 function deliverContext(pi, params) {
   let content = params.content;
   if (content === undefined && params.structuredContent !== undefined) {
@@ -26972,95 +27195,319 @@ ${session.url}`;
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function appbridge(pi) {
+function isSubagent(ctx) {
+  return ctx.agent?.kind === "sub";
+}
+function registerAppbridge(pi, deps) {
   let host = null;
   let starting = null;
+  let hostError;
+  let uiCtx;
   const insideTern = (process.env.TERN_PANE ?? "").trim().length > 0;
   const ternPane = ternPaneFromEnv();
-  registerLinkRowRenderer(pi);
+  const toolMap = new Map;
+  const hiddenTools = new Set;
+  const pendingCalls = new Map;
+  function ompToolName(server, tool) {
+    return `mcp__${server.replace(/[^A-Za-z0-9]/g, "_")}_${tool}`;
+  }
+  async function refreshUiTools() {
+    const active = host;
+    if (!active)
+      return;
+    const allTools = pi.getAllTools?.() ?? [];
+    const mappedNames = new Map;
+    for (const tool of allTools) {
+      if (typeof tool.mcpServerName === "string" && typeof tool.mcpToolName === "string") {
+        mappedNames.set(`${tool.mcpServerName} ${tool.mcpToolName}`, tool.name);
+      }
+    }
+    const nextToolMap = new Map;
+    const nextHidden = new Set;
+    for (const server of active.serverNames()) {
+      let tools;
+      try {
+        tools = await active.listServerTools(server);
+      } catch (error) {
+        pi.logger.debug(`[appbridge] listServerTools failed for ${server}: ${errorMessage(error)}`);
+        for (const [name, entry] of toolMap) {
+          if (entry.server === server)
+            nextToolMap.set(name, entry);
+        }
+        continue;
+      }
+      for (const tool of tools) {
+        const name = mappedNames.get(`${server} ${tool.name}`) ?? ompToolName(server, tool.name);
+        if (toolUiResourceUri(tool) !== undefined) {
+          nextToolMap.set(name, { server, tool: tool.name });
+        }
+        if (!toolVisibility(tool).model) {
+          nextHidden.add(name);
+        }
+      }
+    }
+    toolMap.clear();
+    for (const [name, entry] of nextToolMap)
+      toolMap.set(name, entry);
+    hiddenTools.clear();
+    for (const name of nextHidden)
+      hiddenTools.add(name);
+    if (hiddenTools.size === 0)
+      return;
+    const getActiveTools = pi.getActiveTools;
+    const setActiveTools = pi.setActiveTools;
+    if (typeof getActiveTools !== "function" || typeof setActiveTools !== "function")
+      return;
+    const activeNames = getActiveTools.call(pi);
+    if (!Array.isArray(activeNames))
+      return;
+    const filtered = activeNames.filter((name) => !hiddenTools.has(name));
+    if (filtered.length !== activeNames.length) {
+      await setActiveTools.call(pi, filtered);
+    }
+  }
+  const hostOverrides = {
+    resolveMcpTool: (event) => toolMap.get(event.toolName),
+    hostContext: {
+      containerDimensions: { width: TERN_SESSION_WIDTH, height: TERN_SESSION_HEIGHT }
+    }
+  };
+  const createHost = deps.createHost ?? (async (cwd, overrides) => {
+    const loaded = await loadMcpServers(cwd);
+    for (const skipped of loaded.skipped) {
+      pi.logger.debug(`[appbridge] skipped MCP server ${skipped.name}: ${skipped.reason}`);
+    }
+    const mcp = new McpClientPoolImpl(loaded.servers, cwd);
+    return new AppBridgeHost({
+      mcp,
+      servers: loaded.servers,
+      owner: ternPane,
+      ...overrides,
+      onMessage: (text) => {
+        pi.sendUserMessage(text);
+      },
+      onUpdateModelContext: (params) => {
+        deliverContext(pi, params);
+      },
+      onOpenLink: (url) => {
+        openExternal(pi, url);
+      },
+      onRequestDisplayMode: (mode) => mode,
+      onLog: (entry) => {
+        const detail = entry.message ?? "";
+        if (entry.data !== undefined) {
+          pi.logger.debug(`[appbridge] ${entry.level} ${detail}`, entry.data);
+        } else {
+          pi.logger.debug(`[appbridge] ${entry.level} ${detail}`);
+        }
+      }
+    });
+  });
+  function buildWidgetState() {
+    const summaries = host?.store.summary() ?? [];
+    let status;
+    if (host)
+      status = "running";
+    else if (hostError)
+      status = "error";
+    else if (starting)
+      status = "starting";
+    else
+      status = "stopped";
+    return {
+      status,
+      port: host?.port,
+      error: hostError,
+      sessions: summaries.length,
+      ready: summaries.filter((summary) => summary.status === "ready").map((summary) => ({ id: summary.id, title: summary.title, url: summary.url }))
+    };
+  }
+  const actions = {
+    restart: () => {
+      restartHost(uiCtx?.cwd ?? process.cwd()).catch((error) => {
+        pi.logger.debug(`[appbridge] widget restart failed: ${errorMessage(error)}`);
+      });
+    },
+    close: () => {
+      stopHost().catch((error) => {
+        pi.logger.debug(`[appbridge] widget close failed: ${errorMessage(error)}`);
+      });
+    }
+  };
+  function refreshWidget() {
+    const ctx = uiCtx;
+    if (!ctx || isSubagent(ctx) || !ctx.hasUI)
+      return;
+    const state = buildWidgetState();
+    try {
+      ctx.ui.setWidget(HOST_WIDGET_KEY, () => deps.renderWidget(state, actions), {
+        placement: "aboveEditor"
+      });
+    } catch (error) {
+      pi.logger.debug(`[appbridge] failed to update widget: ${errorMessage(error)}`);
+    }
+  }
   async function startHost(cwd) {
     if (host)
       return host;
     if (starting)
       return starting;
+    hostError = undefined;
     const promise = (async () => {
-      const loaded = await loadMcpServers(cwd);
-      for (const skipped of loaded.skipped) {
-        pi.logger.debug(`[appbridge] skipped MCP server ${skipped.name}: ${skipped.reason}`);
+      try {
+        const created = await createHost(cwd, hostOverrides);
+        await created.start();
+        host = created;
+        refreshWidget();
+        return created;
+      } catch (error) {
+        hostError = errorMessage(error);
+        pi.logger.error(`[appbridge] failed to start: ${hostError}`);
+        refreshWidget();
+        throw error;
       }
-      const mcp = new McpClientPoolImpl(loaded.servers, cwd);
-      const created = new AppBridgeHost({
-        mcp,
-        servers: loaded.servers,
-        owner: ternPane,
-        onMessage: (text) => {
-          pi.sendUserMessage(text);
-        },
-        onUpdateModelContext: (params) => {
-          deliverContext(pi, params);
-        },
-        onOpenLink: (url) => {
-          openExternal(pi, url);
-        },
-        onRequestDisplayMode: (mode) => mode,
-        onLog: (entry) => {
-          const detail = entry.message ?? "";
-          if (entry.data !== undefined) {
-            pi.logger.debug(`[appbridge] ${entry.level} ${detail}`, entry.data);
-          } else {
-            pi.logger.debug(`[appbridge] ${entry.level} ${detail}`);
-          }
-        }
-      });
-      await created.start();
-      host = created;
-      return created;
     })();
     starting = promise;
+    refreshWidget();
     try {
       return await promise;
     } finally {
       if (starting === promise)
         starting = null;
+      refreshWidget();
     }
   }
+  async function stopHost() {
+    if (starting) {
+      try {
+        await starting;
+      } catch {}
+    }
+    const active = host;
+    host = null;
+    hostError = undefined;
+    if (active) {
+      try {
+        await active.stop();
+      } catch (error) {
+        pi.logger.debug(`[appbridge] stop failed: ${errorMessage(error)}`);
+      }
+    }
+    refreshWidget();
+  }
+  async function restartHost(cwd) {
+    await stopHost();
+    return startHost(cwd);
+  }
   pi.on("session_start", async (_event, ctx) => {
+    if (isSubagent(ctx))
+      return;
+    uiCtx = ctx;
+    refreshWidget();
     try {
       await startHost(ctx.cwd);
     } catch (error) {
       pi.logger.error(`[appbridge] failed to start: ${errorMessage(error)}`);
+      return;
+    }
+    await refreshUiTools().catch((error) => {
+      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+    });
+  });
+  pi.on("session_switch", async (_event, ctx) => {
+    if (isSubagent(ctx))
+      return;
+    uiCtx = ctx;
+    refreshWidget();
+    await refreshUiTools().catch((error) => {
+      pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+    });
+  });
+  pi.on("mcp_notification", async (event, ctx) => {
+    if (isSubagent(ctx))
+      return;
+    const e = event;
+    if (typeof e.method === "string" && (e.method.includes("tools/list_changed") || e.method.includes("resources/list_changed"))) {
+      host?.invalidateToolCache(e.server);
+      await refreshUiTools().catch((error) => {
+        pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+      });
     }
   });
-  pi.on("session_shutdown", async () => {
-    const active = host;
-    host = null;
-    if (!active)
+  pi.on("tool_call", (event, ctx) => {
+    if (isSubagent(ctx))
       return;
-    try {
-      await active.stop();
-    } catch (error) {
-      pi.logger.debug(`[appbridge] stop failed: ${errorMessage(error)}`);
+    const e = event;
+    if (typeof e.toolCallId !== "string" || typeof e.toolName !== "string")
+      return;
+    if (pendingCalls.size >= 500) {
+      pendingCalls.clear();
+    } else if (pendingCalls.size > 200) {
+      const oldest = pendingCalls.keys().next().value;
+      if (oldest !== undefined)
+        pendingCalls.delete(oldest);
     }
+    pendingCalls.set(e.toolCallId, { toolName: e.toolName, input: e.input ?? {} });
+  });
+  pi.on("session_shutdown", async (_event, ctx) => {
+    if (isSubagent(ctx))
+      return;
+    const current = uiCtx;
+    if (current) {
+      try {
+        current.ui.setWidget(HOST_WIDGET_KEY, undefined, { placement: "aboveEditor" });
+      } catch (error) {
+        pi.logger.debug(`[appbridge] failed to clear widget: ${errorMessage(error)}`);
+      }
+    }
+    uiCtx = undefined;
+    await stopHost();
   });
   pi.on("tool_result", async (event, ctx) => {
+    if (isSubagent(ctx))
+      return;
+    const callId = typeof event.toolCallId === "string" ? event.toolCallId : undefined;
+    const pending = callId !== undefined ? pendingCalls.get(callId) : undefined;
     try {
       const active = host ?? await startHost(ctx.cwd);
-      const summary = await active.handleToolResult(event, ctx);
-      if (summary && !insideTern)
+      if (typeof event.toolName === "string" && !toolMap.has(event.toolName)) {
+        const knownMcpTool = (pi.getAllTools?.() ?? []).some((tool) => tool.name === event.toolName && typeof tool.mcpServerName === "string");
+        if (event.toolName.startsWith("mcp__") || knownMcpTool) {
+          await refreshUiTools().catch((error) => {
+            pi.logger.debug(`[appbridge] UI tool discovery failed: ${errorMessage(error)}`);
+          });
+        }
+      }
+      const richEvent = {
+        ...event,
+        input: event.input ?? pending?.input ?? {}
+      };
+      const summary = await active.handleToolResult(richEvent, ctx);
+      if (summary) {
         postSessionLink(pi, summary);
+        refreshWidget();
+      }
     } catch (error) {
       pi.logger.debug(`[appbridge] tool_result handling failed: ${errorMessage(error)}`);
+    } finally {
+      if (callId !== undefined)
+        pendingCalls.delete(callId);
     }
   });
   pi.registerCommand("appbridge", {
-    description: "Manage MCP Apps bridge sessions (status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | stop)",
+    description: "Manage MCP Apps bridge sessions (status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host))",
     handler: async (rawArgs, ctx) => {
+      if (isSubagent(ctx)) {
+        ctx.ui.notify("appbridge is only available in the main session", "warning");
+        return;
+      }
+      uiCtx = ctx;
       const tokens = rawArgs.trim().split(/\s+/).filter((token) => token.length > 0);
       const subcommand = (tokens[0] ?? "status").toLowerCase();
       try {
         if (subcommand === "status") {
           if (!host) {
-            ctx.ui.notify("appbridge: not running", "info");
+            ctx.ui.notify(hostError ? `appbridge: not running \u2014 ${hostError}` : "appbridge: not running", "info");
             return;
           }
           const summaries = host.store.summary();
@@ -27070,7 +27517,7 @@ function appbridge(pi) {
         }
         if (subcommand === "list") {
           if (!host) {
-            ctx.ui.notify("appbridge: not running", "info");
+            ctx.ui.notify(hostError ? `appbridge: not running \u2014 ${hostError}` : "appbridge: not running", "info");
             return;
           }
           const summaries = host.store.summary();
@@ -27080,6 +27527,20 @@ function appbridge(pi) {
           }
           ctx.ui.notify(summaries.map((summary) => `${summary.id} [${summary.status}] ${summary.title} (${summary.server}/${summary.tool}) ${summary.url}`).join(`
 `), "info");
+          return;
+        }
+        if (subcommand === "restart") {
+          try {
+            const active = await restartHost(ctx.cwd);
+            ctx.ui.notify(`appbridge: restarted on 127.0.0.1:${active.port}`, "info");
+          } catch (error) {
+            ctx.ui.notify(`appbridge: ${errorMessage(error)}`, "error");
+          }
+          return;
+        }
+        if (subcommand === "stop") {
+          await stopHost();
+          ctx.ui.notify("appbridge: host closed", "info");
           return;
         }
         if (subcommand === "close" || subcommand === "close-all") {
@@ -27112,6 +27573,7 @@ function appbridge(pi) {
           }
           for (const target of targets)
             active.closeApp(target.id);
+          refreshWidget();
           ctx.ui.notify(targets.length === 1 ? `appbridge: closed ${targets[0].title} (${targets[0].id})` : `appbridge: closed ${targets.length} sessions`, "info");
           return;
         }
@@ -27169,26 +27631,90 @@ ${target.url}`;
           }
           const active = await startHost(ctx.cwd);
           const summary = await active.openApp({ server, tool, args });
-          if (!insideTern)
-            postSessionLink(pi, summary);
+          postSessionLink(pi, summary);
+          refreshWidget();
           ctx.ui.notify(`appbridge: opened "${summary.title}"
 ${summary.url}`, "info");
           return;
         }
-        if (subcommand === "stop") {
-          const active = host;
-          host = null;
-          if (active)
-            await active.stop();
-          ctx.ui.notify("appbridge: stopped", "info");
-          return;
-        }
-        ctx.ui.notify("Usage: appbridge status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | stop", "warning");
+        ctx.ui.notify("Usage: appbridge status | list | open <server> <tool> [jsonArgs] | open <session-id> | close <session-id> | close-all | restart | stop (close host)", "warning");
       } catch (error) {
         ctx.ui.notify(`appbridge: ${errorMessage(error)}`, "error");
       }
     }
   });
+}
+
+// omp-extension/src/widget.tsx
+import { jsxDEV as jsxDEV2 } from "@oh-my-pi/pi-tui/jsx-dev-runtime";
+function escapeMdLabel(text) {
+  return text.replace(/([\\\[\]])/g, "\\$1");
+}
+function statusLine(state) {
+  if (state.status === "running") {
+    return `MCP Apps \xB7 appbridge 127.0.0.1:${state.port ?? "?"} \xB7 ${state.ready.length} ready / ${state.sessions} sessions`;
+  }
+  if (state.status === "starting")
+    return "MCP Apps \xB7 appbridge starting\u2026";
+  if (state.status === "error")
+    return `MCP Apps \xB7 appbridge error: ${state.error ?? "failed to start"}`;
+  return "MCP Apps \xB7 appbridge stopped";
+}
+function hostWidget(state, actions) {
+  const active = state.status === "running" || state.status === "starting";
+  const newest = state.ready.slice(-3).reverse();
+  const more = state.ready.length - newest.length;
+  return /* @__PURE__ */ jsxDEV2("col", {
+    onAction: (action) => {
+      if (action === "restart")
+        actions.restart();
+      else if (action === "close")
+        actions.close();
+    },
+    children: [
+      /* @__PURE__ */ jsxDEV2("row", {
+        children: [
+          /* @__PURE__ */ jsxDEV2("text", {
+            text: statusLine(state)
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsxDEV2("button", {
+            role: "omp.btn",
+            text: active ? "Restart host" : "Start host",
+            actions: { click: "restart" }
+          }, "restart", false, undefined, this),
+          state.status === "running" && /* @__PURE__ */ jsxDEV2("button", {
+            role: "omp.btn",
+            text: "Close host",
+            actions: { click: "close" }
+          }, "close", false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      newest.length === 0 ? /* @__PURE__ */ jsxDEV2("text", {
+        text: "No ready MCP App \u2014 run an MCP UI tool or /appbridge open <server> <tool>"
+      }, undefined, false, undefined, this) : newest.map((link) => /* @__PURE__ */ jsxDEV2("col", {
+        children: [
+          /* @__PURE__ */ jsxDEV2("md", {
+            text: `[\u2197 ${escapeMdLabel(link.title)}](${link.url})`
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsxDEV2("text", {
+            text: link.url
+          }, undefined, false, undefined, this)
+        ]
+      }, link.id, true, undefined, this)),
+      more > 0 && /* @__PURE__ */ jsxDEV2("text", {
+        text: `+${more} more ready`
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsxDEV2("text", {
+        text: "/appbridge restart \xB7 /appbridge stop"
+      }, undefined, false, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
+
+// omp-extension/src/index.ts
+function appbridge(pi) {
+  registerLinkRowRenderer(pi);
+  registerAppbridge(pi, { renderWidget: hostWidget });
 }
 export {
   appbridge as default

@@ -1,12 +1,11 @@
 # tern-mcp-apps (public distribution)
 
-MCP Apps for **omp** (an extension hosting the app-bridge) and **Tern** (a plugin opening the app inline next to omp). Built artifacts only — nothing to install, build, or compile.
+MCP Apps for **omp**: the extension is the MCP Apps host (one host per main omp process, with a capability handshake, tool metadata discovery, tool hooks, CSP/permissions, display modes, a widget above the composer, and a transcript link row). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.6
+Version: 0.0.7
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
-- `tern-plugin/` — Tern plugin: `plugin.toml`, window half `window.luau`, optional remote host half `host.luau`.
 - `examples/demo-mcp-server/server.js` — bundled demo MCP server (Streamable HTTP, one tool `show_chart` with a `ui://` chart app).
 - `.mcp.json` — registers the demo server as `appbridge-demo` when run from this repo.
 - `docs/` — architecture, bridge protocol (HTTP/WS contract, states, events), experiment notes.
@@ -37,31 +36,18 @@ Then in an omp session:
 /appbridge open appbridge-demo show_chart {"symbol":"NVDA"}
 ```
 
-The extension listens on `http://127.0.0.1:17337` (`APPBRIDGE_PORT` overrides). A tool call to `show_chart` (by you or the model, `mcp__appbridge_demo_show_chart`) opens a session; `/appbridge list` shows them, `/appbridge status` prints health.
+The extension is the host: each main omp process runs its own app-bridge host and binds `127.0.0.1:17337`, falling back to `17338`–`17346` then an ephemeral port when busy; an explicit `APPBRIDGE_PORT` pins one port with no fallback unless `fallbackPorts` is passed programmatically. Hosting and the widget run in the main omp session only (subagent sessions skip them; their `/appbridge` commands notify that appbridge is main-session only). A tool call to `show_chart` (by you or the model, `mcp__appbridge_demo_show_chart`) opens a session; every ready session posts a clickable transcript link row and appears in the widget above the composer, which shows host status/port, the newest ready links (clickable markdown + raw URL), and Restart host / Close host (Start host when stopped) buttons. Open a link in any browser: the shim and AppBridge work in a normal browser tab.
 
-### In Tern
+### MCP Apps host behavior
 
-```sh
-tern plugin install github.com/quantcompute/tern-mcp-apps-public/tern-plugin
-# or: tern plugin link <path-to-this-repo>/tern-plugin
-```
+- Advertises MCP Apps support on MCP `initialize` (`io.modelcontextprotocol/ui`, `text/html;profile=mcp-app`), discovers tools from `tools/list` metadata (`_meta.ui.resourceUri` or deprecated `_meta["ui/resourceUri"]`), refreshes on `tools/list_changed` / `resources/list_changed`, and hooks `tool_call` / `tool_result` to launch the app.
+- App-only tools (`_meta.ui.visibility` without `"model"`) are removed from the model's active tool list; app `tools/call` is limited to `"app"`-visible tools on the session's own MCP server.
+- Reads `resources/read` for a `ui://` resource with `mimeType: "text/html;profile=mcp-app"` (`text` or base64 `blob`), merges `_meta.ui` over listing metadata, enforces CSP, applies `permissions` as the iframe `allow` attribute, honors `prefersBorder`, and selects/validates display modes (`inline`/`fullscreen`).
+- `ui/initialize` returns `HostContext` (tool info, theme, display mode, 960×640 container dimensions, platform, locale, time zone, user agent) and host capabilities (open links, server tools/resources, logging, model context with text + structuredContent, messages, and sandbox CSP/permissions when declared).
 
-- A session that becomes ready (model tool call, or `/appbridge open …`) automatically opens in a browser block anchored to the pane that initiated it (`owner`), only when that `owner` pane is a pane of the session's host in the Tern window's tabs (Tern sessions are window-scoped, so the initiating pane is in one window), focused for input. Sessions without an `owner` pane in this window are manual-only; one session has at most one block per window (an existing block is focused instead of opening another), and the extension keeps one active shim WebSocket per session (newer connection closes older ones with `4001`).
-- Palette: `MCP Apps: Open`, `Open Beside`, `Pick…`, per-session `Open <title> (<id>)` rows, `Close…`, `Close All`, `Status`.
+### Optional Tern CLI open
 
-### Outside Tern (plain terminal)
-
-No Tern needed: the extension posts a display-only transcript row with a clickable link to the app:
-
-```
-↗ MCP App ready: Show chart (08984d97213e60b9)
-```
-
-Open the link in any browser (the shim + AppBridge work in a normal browser tab).
-
-### omp on a Tern remote host
-
-Install the Tern plugin on **both** machines (window machine + each remote host, e.g. `tern plugin install github.com/quantcompute/tern-mcp-apps-public/tern-plugin` in a pane on the remote host) and load the extension in the remote omp (`omp -e <path>/omp-extension`, with its own MCP config). The window half fetches `/apps` through the remote host half on that host's loopback; blocks opened for remote panes load `127.0.0.1` on the remote host. No port forwarding needed for discovery; the page leg also uses the remote loopback by default.
+When omp runs in a Tern pane (`TERN_PANE` set), `/appbridge open <session-id>` can open the same session URL in a Tern browser block via `tern browser` + `tern focus`, anchored to the session's `owner` pane (falling back to `TERN_PANE`). If Tern is unavailable or omp is not in a Tern pane, the link row is posted and the URL printed instead. Sessions always post the clickable transcript link row and appear in the widget.
 
 ## omp commands
 
@@ -69,16 +55,18 @@ Install the Tern plugin on **both** machines (window machine + each remote host,
 /appbridge status
 /appbridge list
 /appbridge open <server> <tool> [jsonArgs]   # create a session for a tool
-/appbridge open <session-id|prefix>          # open an existing ready session in Tern
-/appbridge close <session-id|prefix>         # end a session (app/teardown + close blocks)
+/appbridge open <session-id|prefix>          # open an existing ready session (Tern CLI block in a Tern pane, else link row)
+/appbridge close <session-id|prefix>         # end a session (app/teardown + close sockets)
 /appbridge close-all
-/appbridge stop
+/appbridge restart                           # stop active host, start fresh host (new URL/port)
+/appbridge stop                              # close host
 ```
 
 ## Files the built pieces expect
 
 - `publicDir` for the shim resolves to `omp-extension/public/` next to the bundled `index.js`; keep the folder together.
-- Tern plugin files stay together in one directory (`tern-plugin/`).
-- State and config: port `APPBRIDGE_PORT` (default 17337); `TERN_PANE` presence switches Tern auto-open vs. the inline link row; `TERN_PANE` stamps each session's `owner` for pane-anchored auto-open; Tern `tern.kv` keys `base_url`, `auto_open`.
+- State and config: port `APPBRIDGE_PORT` pins one port (default tries 17337–17346 then ephemeral); `TERN_PANE` only selects the optional Tern CLI block for `/appbridge open <session-id>` (the transcript link row is posted regardless) and stamps each session's `owner` for pane-anchored opening.
+- Host UI: widget key `appbridge` (placement `aboveEditor`) with status/port, newest ready links (markdown + raw URL), Restart host / Close host (Start host when stopped); `/appbridge restart` restarts the host, `/appbridge stop` closes it; subagent sessions skip hosting/widget.
+- Tool discovery, CSP/permissions, display modes, and session state are described in `docs/`.
 
 See `docs/bridge-protocol.md` for the HTTP/WS contract and `docs/architecture.md` for the design.

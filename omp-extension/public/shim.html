@@ -38,7 +38,33 @@
     aspect-ratio: 16 / 10;
     max-height: 100vh;
     background: var(--shim-bg);
+    border: 0;
     overflow: hidden;
+  }
+  #root[data-border="auto"] {
+    border: 0;
+  }
+  #root[data-border="true"] {
+    border: 1px solid var(--shim-error-border);
+    border-radius: 8px;
+    background: var(--shim-bg);
+  }
+  #root[data-border="false"] {
+    border: 0;
+    background: transparent;
+  }
+  body:has(#root[data-border="false"]) {
+    background: transparent;
+  }
+  #root.mode-fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    aspect-ratio: auto;
+    max-height: none;
+    z-index: 20;
+    border-radius: 0;
   }
   #root iframe {
     display: block;
