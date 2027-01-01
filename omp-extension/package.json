@@ -1,6 +1,6 @@
 {
 	"name": "@quantcompute/omp-appbridge",
-	"version": "0.0.3",
+	"version": "0.0.4",
 	"type": "module",
 	"description": "omp extension: MCP Apps app-bridge host (HTTP+WS shim server, MCP resource/call bridge)",
 	"omp": {

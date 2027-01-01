@@ -2,7 +2,7 @@
 
 MCP Apps for **omp** (an extension hosting the app-bridge) and **Tern** (a plugin opening the app inline next to omp). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.3
+Version: 0.0.4
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
@@ -46,7 +46,7 @@ tern plugin install github.com/quantcompute/tern-mcp-apps-public/tern-plugin
 # or: tern plugin link <path-to-this-repo>/tern-plugin
 ```
 
-- A session that becomes ready (model tool call, or `/appbridge open …`) automatically opens in a browser block over the focused omp pane, focused for input.
+- A session that becomes ready (model tool call, or `/appbridge open …`) automatically opens in a browser block over the pane that initiated it (`owner`), falling back to the focused agent pane, focused for input.
 - Palette: `MCP Apps: Open`, `Open Beside`, `Pick…`, per-session `Open <title> (<id>)` rows, `Close…`, `Close All`, `Status`.
 
 ### Outside Tern (plain terminal)

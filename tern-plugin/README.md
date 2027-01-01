@@ -1,10 +1,10 @@
 # Tern plugin: MCP Apps
 
-This plugin opens ready MCP Apps from the local omp app-bridge host in Tern browser blocks. It talks to the extension over its HTTP API (`GET /apps`, `GET /health`), picks a `ready` session, and opens that session's shim URL anchored to the focused omp agent pane.
+This plugin opens ready MCP Apps from the local omp app-bridge host in Tern browser blocks. It talks to the extension over its HTTP API (`GET /apps`, `GET /health`), picks a `ready` session, and opens that session's shim URL anchored to the omp pane that initiated the session.
 
 Two paths open a block:
 
-- **Auto-open:** the plugin polls `/apps` every 2 s. Sessions that were already ready when the plugin (re)loaded form the baseline and are not opened; any session that becomes ready afterwards (a model tool call that matched an MCP UI tool, or `/appbridge open …` in omp) is opened in a floating block over the focused agent pane.
+- **Auto-open:** the plugin polls `/apps` every 2 s. Sessions that were already ready when the plugin (re)loaded form the baseline and are not opened; any session that becomes ready afterwards (a model tool call that matched an MCP UI tool, or `/appbridge open …` in omp) is opened in a floating block over the pane that initiated the session (falling back to the focused agent pane).
 - **Manual:** the palette commands below. `MCP Apps: Pick…` lists every ready session in a picker over the focused pane; each ready session also gets its own palette row `MCP Apps: Open <title> (<short id>)` (hidden once the session leaves `/apps`); `MCP Apps: Open` / `Open Beside` open the newest ready session regardless of the poll baseline.
 
 After a block opens, the plugin calls `cx.layout:focus(block)` so the page has keyboard/pointer without a click (a floating Tern browser block does not take focus on its own; `Open Beside` docks and focuses anyway).
@@ -24,7 +24,7 @@ If omp runs in a pane on a Tern remote host, the extension's host is on that rem
 - window machine: `tern plugin link <path-to>/tern-plugin` (window half);
 - remote host (run in a pane there): `tern plugin install <git-or-path>` or `tern plugin link <path>` (host half).
 
-The window half asks each connected remote host's host half for `/apps` (`cx.hosts:send(host.id, {op:"fetch", port, path})`); `host.luau` fetches from that host's loopback and replies with `{status, body, error}` (only `/apps` and `/health`, bodies capped at 4 MiB). Sessions from a host carry that host id; opening one picks an agent pane of that host as the block owner, so Tern opens the block on that host and the page/WebSocket load `127.0.0.1` there. Each host has its own poll baseline, so existing sessions on a newly connected host are not auto-opened.
+The window half asks each connected remote host's host half for `/apps` (`cx.hosts:send(host.id, {op:"fetch", port, path})`); `host.luau` fetches from that host's loopback and replies with `{status, body, error}` (only `/apps` and `/health`, bodies capped at 4 MiB). Sessions from a host carry that host id; opening one prefers the session's `owner` pane when it belongs to that host and is shown in the window, else an agent pane of that host, as the block owner, so Tern opens the block on that host and the page/WebSocket load `127.0.0.1` there. Each host has its own poll baseline, so existing sessions on a newly connected host are not auto-opened.
 
 Without the host half on the remote host, remote sessions don't show up in the window's snapshot; `/appbridge open <id>` from the remote omp still opens them (it runs `tern browser` on that host, relayed to the window).
 
@@ -62,8 +62,8 @@ tern plugin install <path-to>/tern-plugin
 
 | Command | Id | What it does |
 | --- | --- | --- |
-| MCP Apps: Open | `open` | Opens the newest ready app session in a floating browser block anchored to the focused agent pane (bottom-right, 960×640), then focuses it. |
-| MCP Apps: Open Beside | `open-beside` | Opens the newest ready app session docked beside the focused agent pane (`how = "beside"`), then focuses it. |
+| MCP Apps: Open | `open` | Opens the newest ready app session in a floating browser block anchored to the session's initiating pane, falling back to the focused agent pane (bottom-right, 960×640), then focuses it. |
+| MCP Apps: Open Beside | `open-beside` | Opens the newest ready app session docked beside the session's initiating pane, falling back to the focused agent pane (`how = "beside"`), then focuses it. |
 | MCP Apps: Pick… | `pick` | `cx:pick` over the focused pane listing every ready session (newest first, `title` + `short id · tool`); choosing one opens and focuses its block. |
 | MCP Apps: Open `<title>` (`<short id>`) | `session-<id>` | One row per ready session, registered as sessions appear; opens and focuses that session. `available` hides the row when the session is no longer ready. |
 | MCP Apps: Close… | `close` | `cx:pick` over ready sessions; the chosen session is ended (`POST /a/<id>/close` locally, or the host half's `op:"close"` remotely) and every browser block showing it is closed. |
@@ -72,8 +72,8 @@ tern plugin install <path-to>/tern-plugin
 
 Closing works on both halves: locally the window half POSTs to `http://127.0.0.1:<port>/a/<id>/close?token=…` directly; for a session on a remote host it sends `{op:"close", port, id, token}` to that host's `host.luau`, which POSTs from that machine. The poll also closes blocks whose session turned `closed` or vanished from `/apps` (e.g. after `/appbridge close <id>` in omp), once per session id.
 
-`/appbridge open <session-id|prefix>` in omp also opens an existing session in Tern (via `tern browser` + `tern focus`), using the pane from `TERN_PANE` as the owner.
+`/appbridge open <session-id|prefix>` in omp also opens an existing session in Tern (via `tern browser` + `tern focus`), using the session's `owner` when set, else the pane from `TERN_PANE`, as the owner.
 
-Owner selection is window-scoped: the focused pane when it is an agent pane, else the first agent pane that `cx.session:pane(id)` resolves in this window (remote-host panes listed by `cx.session:panes()` are skipped — a browser block can only float over a block in this window's tabs).
+Owner selection is window-scoped: the extension stamps each session with `owner` = the Tern pane id (`TERN_PANE`) of the omp process that created it, and the plugin prefers `session.owner` when it is a pane of the session's host and a block in this window's tabs; otherwise it falls back to the focused pane when it is an agent pane, else the first agent pane that `cx.session:pane(id)` resolves in this window, else any pane of that host (remote-host panes listed by `cx.session:panes()` are skipped — a browser block can only float over a block in this window's tabs).
 
-`cx.browser` opens a Tern browser block anchored to the omp agent pane; the inline-in-transcript `web` node route is an experiment (see `docs/experiments.md`).
+`cx.browser` opens a Tern browser block anchored to the omp pane that initiated the session; the inline-in-transcript `web` node route is an experiment (see `docs/experiments.md`).

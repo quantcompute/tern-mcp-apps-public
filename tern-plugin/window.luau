@@ -12,8 +12,10 @@
 --     host, so the page loads that host's loopback.
 --
 -- Paths that open a block:
---   * auto:    poll `/apps`; a newly ready session opens over the focused
---              agent pane. `tern.kv` `auto_open = false` disables this.
+--   * auto:    poll `/apps`; a newly ready session opens over the pane that
+--              initiated it (`session.owner`, the omp pane's `TERN_PANE`),
+--              falling back to the focused/first agent pane of that host.
+--              `tern.kv` `auto_open = false` disables this.
 --   * picker:  `MCP Apps: Pick…` lists every ready session (`cx:pick`).
 --   * rows:    one palette row per ready session (`MCP Apps: Open <title> (id)`).
 --   * manual:  `MCP Apps: Open` / `MCP Apps: Open Beside` (newest ready).
@@ -223,11 +225,13 @@ local function window_panes(cx: WindowCx): { [number]: boolean }
 	return ids
 end
 
--- Owner pane for the floating browser block. `host_id` is nil for a session
--- of this machine; otherwise the pane must belong to that host so the block
--- opens and loads localhost there. Only panes that are blocks in this
--- window's tabs qualify (the browser op rejects anything else).
-local function find_owner(cx: WindowCx, host_id: number?): number?
+-- Owner pane for the floating browser block. `session._host_id` is nil for a
+-- session of this machine; otherwise the pane must belong to that host so the
+-- block opens and loads localhost there. `session.owner` (the initiating omp
+-- pane's `TERN_PANE`) is preferred when it qualifies. Only panes that are
+-- blocks in this window's tabs qualify (the browser op rejects anything else).
+local function find_owner(cx: WindowCx, session: { [string]: any }): number?
+	local host_id = session._host_id
 	local visible = window_panes(cx)
 	local focused = cx.session:focused()
 	local hosts: { any } = {}
@@ -270,6 +274,11 @@ local function find_owner(cx: WindowCx, host_id: number?): number?
 				add(pane.pane)
 			end
 		end
+	end
+
+	local preferred = session.owner
+	if type(preferred) == "number" and seen_ids[preferred] then
+		return preferred
 	end
 
 	if focused ~= nil and seen_ids[focused] then
@@ -362,11 +371,13 @@ local function host_tag(session: { [string]: any }): string
 	return tostring(session._host_name or "remote") .. " · "
 end
 
--- Open one session in a browser block (floating over an agent pane of the
--- session's host, or docked beside the focused pane when `beside` is true) and
--- focus the block so the page gets keyboard/pointer without a click.
+-- Open one session in a browser block (floating over the pane that initiated
+-- the session — `session.owner`, the omp pane's `TERN_PANE` — falling back to
+-- the focused/first agent pane of that host, or docked beside the focused pane
+-- when `beside` is true) and focus the block so the page gets keyboard/pointer
+-- without a click.
 local function open_session(cx: WindowCx, session: { [string]: any }, beside: boolean)
-	local owner = find_owner(cx, session._host_id)
+	local owner = find_owner(cx, session)
 	if session._host_id ~= nil and owner == nil then
 		tern.log.warn("MCP Apps: no pane of that host in this window", tostring(session._host_id), tostring(session.url))
 		cx:toast("error", "Could not open MCP App", "no pane of " .. tostring(session._host_name or "that host") .. " in this window")
