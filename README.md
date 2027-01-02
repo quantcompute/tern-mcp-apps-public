@@ -2,22 +2,17 @@
 
 MCP Apps for **omp**: the extension is the MCP Apps host (one host per main omp process, with a capability handshake, tool metadata discovery, tool hooks, CSP/permissions, display modes, a widget below the composer with a `Manage` button, an MCP Apps manager overlay with selected-session snapshot previews, and a transcript link row). Built artifacts only — nothing to install, build, or compile.
 
-Version: 0.0.10
+Version: 0.0.11
 
 - `package.json` — root package: `omp plugin install github:quantcompute/tern-mcp-apps-public` reads `omp.extensions` → `./omp-extension/index.js`.
 - `omp-extension/` — omp extension: `index.js` (single bundled file, deps inlined) + `public/shim.html`, `public/shim.js`; its own `package.json` points omp at `./index.js` for `omp -e ./omp-extension`.
 - `examples/demo-mcp-server/server.js` — bundled demo MCP server (Streamable HTTP, one tool `show_chart` with a `ui://` chart app).
-- `.mcp.json` — registers the demo server as `appbridge-demo` when run from this repo.
+- `examples/demo-mcp-server/mcp.json.example` — example MCP config for the demo server (not loaded automatically; the package ships no root `.mcp.json` so omp never auto-discovers it).
 - `docs/` — architecture, bridge protocol (HTTP/WS contract, states, events), experiment notes.
 
 Source, tests and build scripts live in the private development repo (`quantcompute/tern-mcp-apps`); this repo is regenerated from it.
 
 ## Quick start
-
-```sh
-# demo MCP server on 127.0.0.1:17400 (tool show_chart → ui://appbridge-demo/chart.html)
-bun examples/demo-mcp-server/server.js
-```
 
 Install / load the omp extension (pick one):
 
@@ -25,14 +20,23 @@ Install / load the omp extension (pick one):
 # install from GitHub (root package.json declares omp.extensions → omp-extension/index.js)
 omp plugin install github:quantcompute/tern-mcp-apps-public
 
-# or run it without installing, from a clone (run from the repo root so .mcp.json is picked up)
+# or run it without installing, from a clone
 omp -e ./omp-extension
 ```
 
-Then in an omp session:
+The installed plugin intentionally registers no MCP server: this package ships no root `.mcp.json`, so installing it never produces a failed `appbridge-demo` connection (omp's plugin provider auto-discovers root `.mcp.json`/`mcp.json` in enabled extensions).
+
+Try it end to end with the optional demo MCP server (needs Bun on the host that runs it):
+
+```sh
+# demo MCP server on 127.0.0.1:17400 (tool show_chart → ui://appbridge-demo/chart.html)
+bun examples/demo-mcp-server/server.js
+```
+
+Register the demo server with omp by copying or merging `examples/demo-mcp-server/mcp.json.example` into your project `.mcp.json` or `~/.omp/agent/mcp.json`, or set `APPBRIDGE_MCP_SERVERS`. Then in an omp session:
 
 ```
-/appbridge stop        # after .mcp.json appears/changes in a running session
+/appbridge restart     # reload MCP config so appbridge-demo is picked up
 /appbridge open appbridge-demo show_chart {"symbol":"NVDA"}
 ```
 

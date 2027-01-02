@@ -26336,7 +26336,7 @@ var DEFAULT_FALLBACK_PORTS = [
   0
 ];
 var BRIDGE_NAME = "omp-appbridge";
-var BRIDGE_VERSION = "0.0.10";
+var BRIDGE_VERSION = "0.0.11";
 function ternPaneFromEnv() {
   const raw = (process.env.TERN_PANE ?? "").trim();
   return /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -27322,7 +27322,7 @@ class McpClientPoolImpl {
           [MCP_UI_EXTENSION_ID]: { mimeTypes: [CF] }
         }
       };
-      const client = new Client({ name: "omp-appbridge", version: "0.0.10" }, { capabilities });
+      const client = new Client({ name: "omp-appbridge", version: "0.0.11" }, { capabilities });
       await client.connect(transport);
       this.clients.set(server, client);
       return client;

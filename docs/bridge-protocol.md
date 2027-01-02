@@ -57,7 +57,7 @@ Empty domain lists are omitted; invalid values containing whitespace, `;`, or ne
 
 | Method | Path | Response |
 | --- | --- | --- |
-| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.10", sessions: number }` |
+| GET | `/health` | `{ ok: true, name: "omp-appbridge", version: "0.0.11", sessions: number }` |
 | GET | `/apps` | `{ sessions: AppSessionSummary[] }` |
 | GET | `/a/:id/?token=…` | `200 text/html` — `public/shim.html` (`?snapshot=1` puts the shim in snapshot mode) |
 | GET | `/a/:id/app.json?token=…` | `200 application/json` — `AppManifest` |
@@ -195,7 +195,7 @@ Closing a session (`/appbridge close`, `close-all`, `POST /a/:id/close`, or `/ap
 ```ts
 const bridge = new AppBridge(
   null, // no embedded MCP client: every MCP call is forwarded over the WS to the extension
-  { name: "omp-appbridge", version: "0.0.10" },
+  { name: "omp-appbridge", version: "0.0.11" },
   {
     openLinks: {},
     serverTools: {},
